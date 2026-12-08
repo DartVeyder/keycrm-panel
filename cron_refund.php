@@ -184,7 +184,7 @@ foreach ($ordersList as $orderData) {
     echo "Результат: " . trim($output) . "\n\n";
     $processedCount++;
 
-    if (strpos($output, 'SUCCESS') !== false) {
+    if (strpos($output, 'SUCCESS') !== false && strpos($output, 'ERROR') === false) {
         // Успішно повернено — записуємо в список завершених
         $processedIds[] = (string)$orderId;
         @file_put_contents($processedLogFile, $orderId . "\n", FILE_APPEND);

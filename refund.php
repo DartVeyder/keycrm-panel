@@ -305,6 +305,7 @@ try {
     if (!is_array($amountsHistory)) $amountsHistory = [];
 
     $results = [];
+    $hasErrors = false;
 
     foreach ($fopsToProcess as $usedFopIndex) {
         $currentFopIndex = $usedFopIndex;
@@ -312,6 +313,8 @@ try {
         $ibanKey = ($usedFopIndex === 1) ? $ibanKey1 : $ibanKey2;
         $commentField = ($usedFopIndex === 1) ? $commentField1 : $commentField2;
         $fopLabel = "ФОП {$usedFopIndex}";
+
+        try {
 
         // Спроба автоматично визначити ФОП для LiqPay (якщо не вибрано вручну)
         $liqpayOrderIdFromComment = null;
@@ -494,13 +497,14 @@ try {
 
                 $result = $api->createWithForecast($paymentData);
 
+                $createdAt = date('d.m.Y H:i');
                 if (!empty($result['payment_ref'])) {
                     $statusText  = "SUCCESS";
-                    $commentText = "Платіж №" . $document_number;
+                    $commentText = "Платіж №" . $document_number . " (створено {$createdAt})";
                     logMessage($orderId, "SUCCESS [{$fopLabel}]: Платіж успішно створено. Ref: " . $result['payment_ref'], $logFile);
                 } else {
                     $statusText  = "SUCCESS";
-                    $commentText = "Запит відправлено, але ref не отримано.";
+                    $commentText = "Запит відправлено, але ref не отримано (створено {$createdAt}).";
                     logMessage($orderId, "WARNING [{$fopLabel}]: Ref не отримано", $logFile);
                 }
                 break;
@@ -749,15 +753,40 @@ try {
             @chmod($amountLockFile, 0666);
         }
 
-        // Оновлюємо коментар у KeyCRM для конкретного ФОП
+        // Оновлюємо коментар у KeyCRM для конкретного ФОП (статус залишаємо ERROR, якщо попередній ФОП впав)
+        $orderStatusValue = $hasErrors ? 'ERROR' : $statusText;
         $keyCrm->updateOrder($orderId, [
             'custom_fields' => [
-                ["uuid" => $statusField, "value" => $statusText],
+                ["uuid" => $statusField, "value" => $orderStatusValue],
                 ["uuid" => $commentField, "value" => $commentText]
             ]
         ]);
 
         $results[] = "[{$fopLabel}] {$statusText} | {$commentText}";
+        } catch (\Throwable $fopEx) {
+            $hasErrors = true;
+            $errMsg = $fopEx->getMessage();
+
+            if ($orderId !== 'UNKNOWN') {
+                try {
+                    $keyCrm->updateOrder($orderId, [
+                        'custom_fields' => [
+                            ["uuid" => $statusField, "value" => 'ERROR'],
+                            ["uuid" => $commentField, "value" => $errMsg]
+                        ]
+                    ]);
+                } catch (\Throwable $ue) {
+                    @file_put_contents(__DIR__ . '/logs/errors.log', "[" . date('Y-m-d H:i:s') . "] KeyCRM updateOrder error: " . $ue->getMessage() . "\n", FILE_APPEND);
+                }
+            }
+
+            $logText = $errMsg;
+            if (!empty($ibanKey)) {
+                $logText .= " | ФОП: {$ibanKey}";
+            }
+            logMessage($orderId, "ERROR: {$logText}", $logFile);
+            $results[] = "[{$fopLabel}] ERROR | {$errMsg}";
+        }
     }
 
     echo implode("\n", $results);
