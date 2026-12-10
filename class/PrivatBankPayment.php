@@ -112,7 +112,7 @@ class PrivatBankPayment
 
             // Перевірка на помилку декодування JSON
             if (json_last_error() !== JSON_ERROR_NONE) {
-                throw new Exception("JSON Decode Error: " . json_last_error_msg() . " | Raw response: " . $content);
+                throw new Exception("ПриватБанк повернув некоректну відповідь (помилка JSON: " . json_last_error_msg() . ")");
             }
 
             // Обробка HTTP кодів помилок (400, 401, 500 тощо)
@@ -123,35 +123,63 @@ class PrivatBankPayment
             return $decodedResponse;
 
         } catch (GuzzleException $e) {
-            throw new Exception("Guzzle HTTP Error: " . $e->getMessage());
+            throw new Exception("Помилка з'єднання з ПриватБанком: " . $e->getMessage());
         }
     }
 
     /**
-     * Обробка помилок API згідно документації.
-     * * @param int $httpCode
+     * Обробка помилок API згідно документації та переклад у зрозумілий текст.
+     *
+     * @param int $httpCode
      * @param array|null $responseBody
      * @throws Exception
      */
     private function handleError(int $httpCode, ?array $responseBody)
     {
-        $message = "API Error ($httpCode)";
-        $serviceCode = "";
-        
-        // Додаємо повідомлення про помилку з відповіді
-        if (isset($responseBody['message'])) {
-            $message .= ": " . $responseBody['message'];
+        $rawMessage = trim((string)($responseBody['message'] ?? ''));
+        $serviceCode = trim((string)($responseBody['serviceCode'] ?? ''));
+
+        $humanMessage = $this->translateErrorMessage($httpCode, $rawMessage, $serviceCode);
+
+        throw new Exception($humanMessage, $httpCode);
+    }
+
+    /**
+     * Перетворює технічні коди й тексти помилок ПриватБанку на зрозумілу українську.
+     */
+    private function translateErrorMessage(int $httpCode, string $rawMessage, string $serviceCode): string
+    {
+        $lower = mb_strtolower($rawMessage);
+
+        $patterns = [
+            'id is null by token' => 'Невірний або обрізаний токен ПриватБанку (відсутній ID на початку токена). Оновіть токен у налаштуваннях.',
+            'invalid_token'       => 'Недійсний або прострочений токен ПриватБанку. Оновіть токен у налаштуваннях.',
+            'invalid token'       => 'Недійсний або прострочений токен ПриватБанку. Оновіть токен у налаштуваннях.',
+            'mfo_b'               => 'Некоректний рахунок отримувача (IBAN) — не вдалося визначити МФО банку.',
+            'recipient_account'   => 'Некоректний IBAN рахунок отримувача.',
+            'recipient_nceo'      => 'Некоректний ЄДРПОУ / ІПН отримувача.',
+            'pmtmdl0016'          => 'Вказано одночасно і картку, і рахунок отримувача.',
+        ];
+
+        $haystack = $lower . ' ' . mb_strtolower($serviceCode);
+        foreach ($patterns as $needle => $translated) {
+            if (strpos($haystack, $needle) !== false) {
+                return $serviceCode !== '' ? "{$translated} [{$serviceCode}]" : $translated;
+            }
         }
-        
-        // Додаємо сервісний код помилки (наприклад, PMTSRV0112)
-        if (isset($responseBody['serviceCode'])) {
-            $serviceCode = $responseBody['serviceCode'];
-            $message .= " [Service Code: $serviceCode]";
+
+        if ($httpCode === 401 || $httpCode === 403) {
+            return 'Помилка авторизації в ПриватБанку — перевірте токен у налаштуваннях.';
         }
-        
-        // Можна розширити логіку для специфічних кодів помилок, якщо потрібно
-        // Наприклад, PMTMDL0016 - "Вказано одночасно і картку та рахунок одержувача"
-        
-        throw new Exception($message, $httpCode);
+
+        $message = "Помилка ПриватБанку ({$httpCode})";
+        if ($rawMessage !== '') {
+            $message .= ": {$rawMessage}";
+        }
+        if ($serviceCode !== '') {
+            $message .= " [Код: {$serviceCode}]";
+        }
+
+        return $message;
     }
 }

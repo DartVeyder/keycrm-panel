@@ -70,6 +70,42 @@ if (!function_exists('isFopRefundDone')) {
     }
 }
 
+if (!function_exists('formatHumanRefundError')) {
+    /**
+     * Перетворює технічні повідомлення про помилки платіжних API на зрозумілий український текст.
+     */
+    function formatHumanRefundError(string $rawMessage): string {
+        $msg = trim($rawMessage);
+        if ($msg === '') {
+            return 'Невідома помилка під час створення повернення.';
+        }
+
+        $lower = mb_strtolower($msg);
+
+        $map = [
+            'id is null by token' => 'Невірний або обрізаний токен ПриватБанку (відсутній ID на початку токена). Оновіть токен у налаштуваннях.',
+            'invalid_token'       => 'Недійсний або прострочений токен ПриватБанку. Оновіть токен у налаштуваннях.',
+            'mfo_b'               => 'Некоректний рахунок отримувача (IBAN) — не вдалося визначити МФО банку.',
+            'invoice not found'   => 'Monobank: інвойс не знайдено. Перевірте ID інвойсу в полі payment order id (OR_1034) або коментарі.',
+            'wrong signature'     => 'Оплата частинами (ПриватБанк): невірний підпис запиту — перевірте Store ID та пароль у налаштуваннях.',
+            'guzzle http error'   => 'Помилка з\'єднання з платіжним сервісом. Спробуйте повторити пізніше.',
+            'curl error'          => 'Помилка мережі при зверненні до платіжного сервісу. Спробуйте повторити пізніше.',
+            'timed out'           => 'Час очікування відповіді від платіжного сервісу вичерпано. Спробуйте повторити пізніше.',
+        ];
+
+        foreach ($map as $needle => $humanText) {
+            if (strpos($lower, $needle) !== false) {
+                return $humanText;
+            }
+        }
+
+        // Якщо повідомлення вже українською або не потребує заміни — прибираємо лише технічні префікси
+        $msg = preg_replace('/^(?:Monobank Error|PrivatBank PayParts Error|LiqPay Error):\s*/i', '', $msg);
+
+        return $msg;
+    }
+}
+
 if (!function_exists('resolveFopConfig')) {
     function resolveFopConfig($fopName, $config) {
         if (empty($fopName)) return [null, null];
@@ -765,7 +801,7 @@ try {
         $results[] = "[{$fopLabel}] {$statusText} | {$commentText}";
         } catch (\Throwable $fopEx) {
             $hasErrors = true;
-            $errMsg = $fopEx->getMessage();
+            $errMsg = formatHumanRefundError($fopEx->getMessage());
 
             if ($orderId !== 'UNKNOWN') {
                 try {
@@ -793,7 +829,7 @@ try {
 
 } catch (\Throwable $e) {
     $statusText  = "ERROR";
-    $commentText = $e->getMessage();
+    $commentText = formatHumanRefundError($e->getMessage());
 
     $orderIdForError = $order['id'] ?? 'UNKNOWN';
     $errCommentField = ($currentFopIndex === 2) ? $commentField2 : $commentField1;
