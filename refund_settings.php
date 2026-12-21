@@ -180,7 +180,7 @@ $currentRefundStatuses = $oldRefundStatuses;
                 <div class="col-md-6">
                     <label class="form-label fw-bold">Ключ ФОП (Точна назва в KeyCRM)</label>
                     <input type="text" class="form-control fop-key" placeholder='напр. "ФОП Райша Приват"' required>
-                    <div class="form-text">Ця назва має точно співпадати з назвою рахунку в KeyCRM (поле OR_1041).</div>
+                    <div class="form-text">Ця назва має точно співпадати з назвою рахунку в KeyCRM (поля OR_1047 для ФОП 1 / OR_1060 для ФОП 2).</div>
                 </div>
                 <div class="col-md-6">
                     <label class="form-label fw-bold">Тип банку</label>
