@@ -86,6 +86,7 @@ if ($action === 'get_refund_history') {
     $dateTo        = isset($_GET['date_to']) ? trim($_GET['date_to']) : '';
     $amountMin     = isset($_GET['amount_min']) ? trim($_GET['amount_min']) : '';
     $amountMax     = isset($_GET['amount_max']) ? trim($_GET['amount_max']) : '';
+    $errorReason   = isset($_GET['error_reason']) ? trim($_GET['error_reason']) : '';
 
     $filters = [
         'search'         => $search,
@@ -97,6 +98,7 @@ if ($action === 'get_refund_history') {
         'date_to'        => $dateTo,
         'amount_min'     => $amountMin,
         'amount_max'     => $amountMax,
+        'error_reason'   => $errorReason,
     ];
 
     $result = $repo->getPaginatedHistory($page, $perPage, $filters);

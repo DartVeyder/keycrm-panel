@@ -381,18 +381,32 @@
                                 <input type="number" id="refundAmountMax" class="form-control" placeholder="∞" min="0" step="1">
                             </div>
                         </div>
-                        <div class="col-md-4 d-flex justify-content-end align-items-center gap-2">
+                        <div class="col-md-2">
+                            <select id="refundErrorReasonFilter" class="form-select form-select-sm" title="Причина помилки">
+                                <option value="all">Всі причини помилок</option>
+                                <option value="acm0006">ПриватБанк: ACM0006 / Uncaught</option>
+                                <option value="invalid_account">Невірний IBAN / рахунок</option>
+                                <option value="invalid_edrpou">Невірний ІПН / ЄДРПОУ</option>
+                                <option value="missing_fields">Не заповнені поля в KeyCRM</option>
+                                <option value="limit_exceeded">Ліміт суми / мало коштів</option>
+                                <option value="not_found">Платіж / інвойс не знайдено</option>
+                                <option value="token_auth">Токен / підпис / авторизація</option>
+                                <option value="duplicate">Дублювання повернення</option>
+                                <option value="network">Таймаут / мережа / сервіс</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2 d-flex justify-content-end align-items-center gap-2">
                             <div class="d-flex align-items-center gap-1">
                                 <span class="small text-muted text-nowrap">По:</span>
-                                <select id="refundPerPageSelect" class="form-select form-select-sm" style="width: 75px;">
+                                <select id="refundPerPageSelect" class="form-select form-select-sm" style="width: 65px;">
                                     <option value="15">15</option>
                                     <option value="25" selected>25</option>
                                     <option value="50">50</option>
                                     <option value="100">100</option>
                                 </select>
                             </div>
-                            <button class="btn btn-sm btn-outline-secondary text-nowrap" onclick="resetRefundFilters()" title="Скинути всі фільтри"><i class="fas fa-times"></i> Скинути</button>
-                            <button class="btn btn-sm btn-primary text-nowrap" onclick="loadRefundHistory(1)"><i class="fas fa-sync"></i> Оновити</button>
+                            <button class="btn btn-sm btn-outline-secondary text-nowrap" onclick="resetRefundFilters()" title="Скинути всі фільтри"><i class="fas fa-times"></i></button>
+                            <button class="btn btn-sm btn-primary text-nowrap" onclick="loadRefundHistory(1)" title="Оновити"><i class="fas fa-sync"></i></button>
                         </div>
                     </div>
                 </div>
@@ -767,6 +781,7 @@
             const dateTo = document.getElementById('refundDateTo')?.value || '';
             const amountMin = document.getElementById('refundAmountMin')?.value || '';
             const amountMax = document.getElementById('refundAmountMax')?.value || '';
+            const errorReason = document.getElementById('refundErrorReasonFilter')?.value || 'all';
             const perPage = document.getElementById('refundPerPageSelect')?.value || '25';
 
             try {
@@ -782,7 +797,8 @@
                     date_from: dateFrom,
                     date_to: dateTo,
                     amount_min: amountMin,
-                    amount_max: amountMax
+                    amount_max: amountMax,
+                    error_reason: errorReason
                 });
 
                 const res = await fetch(`${API_URL}?${params.toString()}`);
@@ -1039,6 +1055,7 @@
             document.getElementById('refundFopFilter')?.addEventListener('change', () => loadRefundHistory(1));
             document.getElementById('refundDateFrom')?.addEventListener('change', () => loadRefundHistory(1));
             document.getElementById('refundDateTo')?.addEventListener('change', () => loadRefundHistory(1));
+            document.getElementById('refundErrorReasonFilter')?.addEventListener('change', () => loadRefundHistory(1));
             document.getElementById('refundPerPageSelect')?.addEventListener('change', () => loadRefundHistory(1));
 
             ['refundAmountMin', 'refundAmountMax'].forEach(id => {
@@ -1063,7 +1080,8 @@
                 refundDateFrom: '',
                 refundDateTo: '',
                 refundAmountMin: '',
-                refundAmountMax: ''
+                refundAmountMax: '',
+                refundErrorReasonFilter: 'all'
             };
             Object.entries(defaults).forEach(([id, val]) => {
                 const el = document.getElementById(id);

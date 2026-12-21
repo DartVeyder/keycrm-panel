@@ -354,6 +354,35 @@ class RefundRepository
             $params[] = (float)$filters['amount_max'];
         }
 
+        // Фільтр за причиною помилки
+        if (!empty($filters['error_reason']) && $filters['error_reason'] !== 'all') {
+            $reason = trim($filters['error_reason']);
+            $reasonPatterns = [
+                'acm0006'         => ['ACM0006', 'Uncaught error'],
+                'invalid_account' => ['PMTSRV0113', 'invalid account', 'MFO_B', 'ERR_WRONG_ACCOUNT', 'IBAN', 'рахунок отримувача'],
+                'invalid_edrpou'  => ['ЄДРПОУ', 'ІПН', 'nceo', 'edrpou'],
+                'missing_fields'  => ['Відсутнє або пусте поле'],
+                'limit_exceeded'  => ['ліміт', 'limit', 'insufficient', 'недостатньо'],
+                'not_found'       => ['не знайдено', 'not found', 'не найден', 'order_id_empty'],
+                'token_auth'      => ['token', 'токен', 'err_auth', 'err_access', 'signature', 'підпис', 'авторизац'],
+                'duplicate'       => ['вже була успішно повернена', 'duplicate', 'дублюван'],
+                'network'         => ['CURL', 'timed out', "з'єднання", 'тимчасово недоступн', 'PAC02'],
+            ];
+
+            $where[] = "`status` = 'ERROR'";
+            if (isset($reasonPatterns[$reason])) {
+                $orParts = [];
+                foreach ($reasonPatterns[$reason] as $needle) {
+                    $orParts[] = "`latest_msg` LIKE ?";
+                    $params[] = '%' . $needle . '%';
+                }
+                $where[] = '(' . implode(' OR ', $orParts) . ')';
+            } else {
+                $where[] = "`latest_msg` LIKE ?";
+                $params[] = '%' . $reason . '%';
+            }
+        }
+
         $whereClause = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
 
         // 1. Отримуємо загальну кількість записів
