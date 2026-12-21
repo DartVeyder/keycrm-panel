@@ -368,8 +368,10 @@ class RefundRepository
         }
         $offset = ($page - 1) * $perPage;
 
-        // 2. Отримуємо дані поточної сторінки
-        $dataSql = "SELECT * FROM refund_orders {$whereClause} ORDER BY `updated_at` DESC, `id` DESC LIMIT {$offset}, {$perPage}";
+        // 2. Отримуємо дані поточної сторінки (групуємо записи одного order_id поруч, за найсвіжішим оновленням замовлення)
+        $dataSql = "SELECT r.* FROM refund_orders r {$whereClause} 
+                    ORDER BY (SELECT MAX(r2.updated_at) FROM refund_orders r2 WHERE r2.order_id = r.order_id) DESC, r.order_id DESC, r.refund_key ASC, r.id DESC 
+                    LIMIT {$offset}, {$perPage}";
         $stmtData = $this->pdo->prepare($dataSql);
         $stmtData->execute($params);
         $rawOrders = $stmtData->fetchAll();

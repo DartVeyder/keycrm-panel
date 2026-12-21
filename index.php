@@ -805,83 +805,152 @@
                     if (!data.history || data.history.length === 0) {
                         tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
                     } else {
+                        // Групуємо записи за order_id (зберігаючи порядок появи)
+                        const orderGroups = [];
+                        const groupMap = new Map();
                         data.history.forEach(item => {
-                            let statusBadge = `<span class="badge bg-secondary">${item.status}</span>`;
-                            if (item.status === 'SUCCESS') statusBadge = '<span class="badge bg-success">Успішно</span>';
-                            else if (item.status === 'ERROR') statusBadge = '<span class="badge bg-danger">Помилка</span>';
-                            else if (item.status === 'INFO') statusBadge = '<span class="badge bg-info text-dark">Інфо</span>';
-                            else if (item.status === 'WARNING') statusBadge = '<span class="badge bg-warning text-dark">Увага</span>';
-                            
+                            if (!groupMap.has(item.order_id)) {
+                                const group = { order_id: item.order_id, items: [] };
+                                groupMap.set(item.order_id, group);
+                                orderGroups.push(group);
+                            }
+                            groupMap.get(item.order_id).items.push(item);
+                        });
+
+                        const buildSystemBadge = (item) => {
                             let sysLower = (item.system || '').toLowerCase();
                             let sType = item.system_type || 'unknown';
-                            
-                            let systemBadge = `<span class="badge bg-light text-dark border"><i class="fas fa-question-circle text-muted"></i> ${item.system}</span>`;
-                            
                             if (sType === 'liqpay' || sysLower.includes('liqpay')) {
-                                systemBadge = `<span class="badge bg-light text-dark border"><i class="fas fa-credit-card text-success"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-credit-card text-success"></i> ${item.system}</span>`;
                             } else if (sType === 'privat_payparts' || sType === 'payparts' || sysLower.includes('частинами') || sysLower.includes('payparts')) {
-                                systemBadge = `<span class="badge bg-light text-dark border"><i class="fas fa-hand-holding-usd text-success"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-hand-holding-usd text-success"></i> ${item.system}</span>`;
                             } else if (sType === 'privatbank' || sysLower.includes('приват')) {
-                                systemBadge = `<span class="badge bg-light text-dark border"><i class="fas fa-university text-success"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-university text-success"></i> ${item.system}</span>`;
                             } else if (sType === 'monobank' || sysLower.includes('моно') || sysLower.includes('monobank')) {
-                                systemBadge = `<span class="badge bg-light text-dark border"><i class="fas fa-university text-dark"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-university text-dark"></i> ${item.system}</span>`;
                             } else if (sysLower.includes('фоп')) {
-                                systemBadge = `<span class="badge bg-light text-dark border"><i class="fas fa-briefcase text-primary"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-briefcase text-primary"></i> ${item.system}</span>`;
                             }
-                            
-                            // Generate detailed logs HTML
-                            let detailsHtml = (item.messages || []).map(msg => {
-                                let badge = msg.status;
-                                if (msg.status === 'SUCCESS') badge = '<span class="badge bg-success" style="width: 60px; display: inline-block; text-align: center;">SUCCESS</span>';
-                                else if (msg.status === 'ERROR') badge = '<span class="badge bg-danger" style="width: 60px; display: inline-block; text-align: center;">ERROR</span>';
-                                else if (msg.status === 'WARNING') badge = '<span class="badge bg-warning text-dark" style="width: 60px; display: inline-block; text-align: center;">WARN</span>';
-                                else badge = '<span class="badge bg-info text-dark" style="width: 60px; display: inline-block; text-align: center;">INFO</span>';
-                                return `<div class="mb-1"><small class="text-muted" style="font-family: monospace;">[${msg.date}]</small> ${badge} <small class="text-break">${msg.text}</small></div>`;
-                            }).join('');
-                            
-                            const detailsId = 'details_' + (item.id ? item.id : (item.order_id + '_' + (item.refund_key || 'DEFAULT')).toString().replace(/[^a-zA-Z0-9_\-]/g, '_'));
-                            const fopBadge = (item.refund_key && item.refund_key !== 'DEFAULT')
-                                ? `<span class="badge bg-light text-secondary border ms-1" style="font-size: 0.72rem;">${item.refund_key}</span>`
-                                : '';
-                            const orderLink = item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM'
-                                ? `<a href="https://twice1.keycrm.app/app/orders/view/${item.order_id}" target="_blank" class="text-decoration-none">#${item.order_id} <i class="fas fa-external-link-alt small"></i></a>${fopBadge}`
-                                : `#${item.order_id}${fopBadge}`;
-                            
-                            const amountText = (item.amount !== null && item.amount !== undefined && item.amount > 0)
-                                ? `<span class="fw-semibold text-nowrap">${Number(item.amount).toLocaleString('uk-UA')} грн</span>`
-                                : '<span class="text-muted">—</span>';
+                            return `<span class="badge bg-light text-dark border"><i class="fas fa-question-circle text-muted"></i> ${item.system}</span>`;
+                        };
 
-                            tbody.innerHTML += `
-                                <tr>
-                                    <td class="text-nowrap small text-muted">${item.date}</td>
-                                    <td><strong>${orderLink}</strong></td>
-                                    <td>${systemBadge}</td>
-                                    <td>${amountText}</td>
-                                    <td>${statusBadge}</td>
-                                    <td class="text-break small">${item.latest_msg}</td>
-                                    <td class="text-nowrap text-end">
-                                        <button class="btn btn-sm btn-outline-secondary py-0 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#${detailsId}" title="Показати всю історію" style="font-size: 0.8rem;">
-                                            <i class="fas fa-list"></i> Деталі
-                                        </button>
-                                        ${item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
-                                            <a href="manual_refund.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" title="Запустити вручну" style="font-size: 0.8rem;">
-                                                <i class="fas fa-redo"></i>
-                                            </a>
-                                        ` : ''}
-                                        ${(sType === 'liqpay' || sysLower.includes('liqpay')) ? `
-                                            <a href="liqpay_receipt.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-success py-0 px-2 ms-1" style="font-size: 0.8rem;" title="Ручна відправка / перегляд квитанції LiqPay">
-                                                <i class="fas fa-receipt"></i>
-                                            </a>
-                                        ` : ''}
-                                    </td>
-                                </tr>
-                                <tr class="collapse" id="${detailsId}">
-                                    <td colspan="7" class="bg-light p-3 border-bottom">
-                                        <div class="mb-2"><strong>Усі логи по замовленню #${item.order_id}${item.refund_key && item.refund_key !== 'DEFAULT' ? ' (' + item.refund_key + ')' : ''} (${(item.messages || []).length} записів):</strong></div>
-                                        ${detailsHtml || '<div class="text-muted small">Немає додаткових деталей</div>'}
-                                    </td>
-                                </tr>
-                            `;
+                        const buildStatusBadge = (status) => {
+                            if (status === 'SUCCESS') return '<span class="badge bg-success">Успішно</span>';
+                            if (status === 'ERROR') return '<span class="badge bg-danger">Помилка</span>';
+                            if (status === 'INFO') return '<span class="badge bg-info text-dark">Інфо</span>';
+                            if (status === 'WARNING') return '<span class="badge bg-warning text-dark">Увага</span>';
+                            return `<span class="badge bg-secondary">${status}</span>`;
+                        };
+
+                        orderGroups.forEach(group => {
+                            const isMulti = group.items.length > 1;
+
+                            if (isMulti) {
+                                const totalAmount = group.items.reduce((acc, it) => acc + (it.amount ? Number(it.amount) : 0), 0);
+                                const successCnt = group.items.filter(it => it.status === 'SUCCESS').length;
+                                const errorCnt = group.items.filter(it => it.status === 'ERROR').length;
+                                const otherCnt = group.items.length - successCnt - errorCnt;
+
+                                let summaryBadges = '';
+                                if (successCnt > 0) summaryBadges += `<span class="badge bg-success me-1">${successCnt} успішно</span>`;
+                                if (errorCnt > 0) summaryBadges += `<span class="badge bg-danger me-1">${errorCnt} помилка</span>`;
+                                if (otherCnt > 0) summaryBadges += `<span class="badge bg-secondary me-1">${otherCnt} інше</span>`;
+
+                                const groupOrderLink = group.order_id !== 'UNKNOWN' && group.order_id !== 'SYSTEM'
+                                    ? `<a href="https://twice1.keycrm.app/app/orders/view/${group.order_id}" target="_blank" class="text-decoration-none fw-bold">#${group.order_id} <i class="fas fa-external-link-alt small"></i></a>`
+                                    : `<strong>#${group.order_id}</strong>`;
+
+                                const latestDate = group.items[0]?.date || '';
+                                const totalHtml = totalAmount > 0
+                                    ? `<span class="fw-bold text-dark">${totalAmount.toLocaleString('uk-UA')} грн</span>`
+                                    : '<span class="text-muted">—</span>';
+
+                                tbody.innerHTML += `
+                                    <tr class="table-light border-top border-2">
+                                        <td class="text-nowrap small text-muted">${latestDate}</td>
+                                        <td>
+                                            ${groupOrderLink}
+                                            <span class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle ms-1">${group.items.length} повернення</span>
+                                        </td>
+                                        <td class="small text-muted">Зведено по замовленню</td>
+                                        <td>${totalHtml}</td>
+                                        <td colspan="2">${summaryBadges}</td>
+                                        <td class="text-end">
+                                            ${group.order_id !== 'UNKNOWN' && group.order_id !== 'SYSTEM' ? `
+                                                <a href="manual_refund.php?order_id=${group.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" title="Запустити вручну" style="font-size: 0.8rem;">
+                                                    <i class="fas fa-redo"></i>
+                                                </a>
+                                            ` : ''}
+                                        </td>
+                                    </tr>
+                                `;
+                            }
+
+                            group.items.forEach(item => {
+                                const statusBadge = buildStatusBadge(item.status);
+                                const systemBadge = buildSystemBadge(item);
+                                const sysLower = (item.system || '').toLowerCase();
+                                const sType = item.system_type || 'unknown';
+
+                                // Generate detailed logs HTML
+                                let detailsHtml = (item.messages || []).map(msg => {
+                                    let badge = msg.status;
+                                    if (msg.status === 'SUCCESS') badge = '<span class="badge bg-success" style="width: 60px; display: inline-block; text-align: center;">SUCCESS</span>';
+                                    else if (msg.status === 'ERROR') badge = '<span class="badge bg-danger" style="width: 60px; display: inline-block; text-align: center;">ERROR</span>';
+                                    else if (msg.status === 'WARNING') badge = '<span class="badge bg-warning text-dark" style="width: 60px; display: inline-block; text-align: center;">WARN</span>';
+                                    else badge = '<span class="badge bg-info text-dark" style="width: 60px; display: inline-block; text-align: center;">INFO</span>';
+                                    return `<div class="mb-1"><small class="text-muted" style="font-family: monospace;">[${msg.date}]</small> ${badge} <small class="text-break">${msg.text}</small></div>`;
+                                }).join('');
+
+                                const detailsId = 'details_' + (item.id ? item.id : (item.order_id + '_' + (item.refund_key || 'DEFAULT')).toString().replace(/[^a-zA-Z0-9_\-]/g, '_'));
+                                const fopBadge = (item.refund_key && item.refund_key !== 'DEFAULT')
+                                    ? `<span class="badge bg-light text-secondary border ms-1" style="font-size: 0.72rem;">${item.refund_key}</span>`
+                                    : '';
+
+                                const orderCell = isMulti
+                                    ? `<span class="text-muted ps-3">↳</span> ${fopBadge || '<span class="badge bg-light text-secondary border">Повернення</span>'}`
+                                    : `<strong>${item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM'
+                                        ? `<a href="https://twice1.keycrm.app/app/orders/view/${item.order_id}" target="_blank" class="text-decoration-none">#${item.order_id} <i class="fas fa-external-link-alt small"></i></a>${fopBadge}`
+                                        : `#${item.order_id}${fopBadge}`}</strong>`;
+
+                                const amountText = (item.amount !== null && item.amount !== undefined && item.amount > 0)
+                                    ? `<span class="fw-semibold text-nowrap">${Number(item.amount).toLocaleString('uk-UA')} грн</span>`
+                                    : '<span class="text-muted">—</span>';
+
+                                const rowClass = isMulti ? 'style="border-left: 3px solid #0d6efd; background-color: #fcfdff;"' : '';
+
+                                tbody.innerHTML += `
+                                    <tr ${rowClass}>
+                                        <td class="text-nowrap small text-muted">${item.date}</td>
+                                        <td>${orderCell}</td>
+                                        <td>${systemBadge}</td>
+                                        <td>${amountText}</td>
+                                        <td>${statusBadge}</td>
+                                        <td class="text-break small">${item.latest_msg}</td>
+                                        <td class="text-nowrap text-end">
+                                            <button class="btn btn-sm btn-outline-secondary py-0 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#${detailsId}" title="Показати всю історію" style="font-size: 0.8rem;">
+                                                <i class="fas fa-list"></i> Деталі
+                                            </button>
+                                            ${!isMulti && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
+                                                <a href="manual_refund.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" title="Запустити вручну" style="font-size: 0.8rem;">
+                                                    <i class="fas fa-redo"></i>
+                                                </a>
+                                            ` : ''}
+                                            ${(sType === 'liqpay' || sysLower.includes('liqpay')) ? `
+                                                <a href="liqpay_receipt.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-success py-0 px-2 ms-1" style="font-size: 0.8rem;" title="Ручна відправка / перегляд квитанції LiqPay">
+                                                    <i class="fas fa-receipt"></i>
+                                                </a>
+                                            ` : ''}
+                                        </td>
+                                    </tr>
+                                    <tr class="collapse" id="${detailsId}">
+                                        <td colspan="7" class="bg-light p-3 border-bottom">
+                                            <div class="mb-2"><strong>Усі логи по замовленню #${item.order_id}${item.refund_key && item.refund_key !== 'DEFAULT' ? ' (' + item.refund_key + ')' : ''} (${(item.messages || []).length} записів):</strong></div>
+                                            ${detailsHtml || '<div class="text-muted small">Немає додаткових деталей</div>'}
+                                        </td>
+                                    </tr>
+                                `;
+                            });
                         });
                     }
                     renderRefundPagination(data.pagination);
