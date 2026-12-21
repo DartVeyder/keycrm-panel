@@ -1069,7 +1069,13 @@
                 const data = await res.json();
                 if (data.success && data.found) {
                     showToast(data.message, 'success');
-                    loadRefundHistory(currentRefundPage);
+                    const row = btn ? btn.closest('tr') : null;
+                    if (row && row.children.length >= 8) {
+                        row.children[5].innerHTML = '<span class="badge bg-success">Успішно</span><div class="mt-1"><span class="badge bg-success bg-opacity-10 text-success border border-success-subtle" style="font-size: 0.7rem;">✓ Проведено в банку</span></div>';
+                        if (data.transaction) {
+                            row.children[6].innerHTML = `Підтверджено у виписці ПриватБанку. Ref: ${data.transaction.ref}, сума: ${data.transaction.sum}, дата: ${data.transaction.date}`;
+                        }
+                    }
                 } else if (data.success) {
                     showToast(data.message, 'warning');
                 } else {
