@@ -450,7 +450,7 @@ class RefundRepository
                 'invalid_account' => ['PMTSRV0113', 'invalid account', 'MFO_B', 'ERR_WRONG_ACCOUNT', 'IBAN', 'рахунок отримувача'],
                 'invalid_edrpou'  => ['ЄДРПОУ', 'ІПН', 'nceo', 'edrpou'],
                 'missing_fields'  => ['Відсутнє або пусте поле'],
-                'limit_exceeded'  => ['ліміт', 'limit', 'insufficient', 'недостатньо'],
+                'limit_exceeded'  => ['ліміт', 'limit', 'insufficient', 'недостатньо', 'WRONG_CANCEL_AMOUNT', 'залишок оплати'],
                 'not_found'       => ['не знайдено', 'not found', 'не найден', 'order_id_empty'],
                 'token_auth'      => ['token', 'токен', 'err_auth', 'err_access', 'signature', 'підпис', 'авторизац'],
                 'duplicate'       => ['вже була успішно повернена', 'duplicate', 'дублюван'],
