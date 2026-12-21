@@ -72,7 +72,8 @@ if (!function_exists('isFopRefundDone')) {
 
 if (!function_exists('formatHumanRefundError')) {
     /**
-     * Перетворює технічні повідомлення про помилки платіжних API на зрозумілий український текст.
+     * Перетворює технічні повідомлення про помилки платіжних API на зрозумілий український текст
+     * на основі словника refund_errors.json (підтягується в коментар до замовлення KeyCRM).
      */
     function formatHumanRefundError(string $rawMessage): string {
         $msg = trim($rawMessage);
@@ -82,19 +83,28 @@ if (!function_exists('formatHumanRefundError')) {
 
         $lower = mb_strtolower($msg);
 
-        $map = [
-            'id is null by token' => 'Невірний або обрізаний токен ПриватБанку (відсутній ID на початку токена). Оновіть токен у налаштуваннях.',
-            'invalid_token'       => 'Недійсний або прострочений токен ПриватБанку. Оновіть токен у налаштуваннях.',
-            'mfo_b'               => 'Некоректний рахунок отримувача (IBAN) — не вдалося визначити МФО банку.',
-            'invoice not found'   => 'Monobank: інвойс не знайдено. Перевірте ID інвойсу в полі payment order id (OR_1034) або коментарі.',
-            'wrong signature'     => 'Оплата частинами (ПриватБанк): невірний підпис запиту — перевірте Store ID та пароль у налаштуваннях.',
-            'guzzle http error'   => 'Помилка з\'єднання з платіжним сервісом. Спробуйте повторити пізніше.',
-            'curl error'          => 'Помилка мережі при зверненні до платіжного сервісу. Спробуйте повторити пізніше.',
-            'timed out'           => 'Час очікування відповіді від платіжного сервісу вичерпано. Спробуйте повторити пізніше.',
-        ];
+        static $flatMap = null;
+        if ($flatMap === null) {
+            $flatMap = [];
+            $jsonPath = __DIR__ . '/refund_errors.json';
+            if (file_exists($jsonPath)) {
+                $decoded = json_decode((string)@file_get_contents($jsonPath), true);
+                if (is_array($decoded)) {
+                    foreach ($decoded as $groupOrKey => $value) {
+                        if (is_array($value)) {
+                            foreach ($value as $pattern => $humanText) {
+                                $flatMap[mb_strtolower((string)$pattern)] = (string)$humanText;
+                            }
+                        } elseif (is_string($value)) {
+                            $flatMap[mb_strtolower((string)$groupOrKey)] = $value;
+                        }
+                    }
+                }
+            }
+        }
 
-        foreach ($map as $needle => $humanText) {
-            if (strpos($lower, $needle) !== false) {
+        foreach ($flatMap as $needle => $humanText) {
+            if ($needle !== '' && strpos($lower, $needle) !== false) {
                 return $humanText;
             }
         }
@@ -474,7 +484,7 @@ try {
         $amountLockKey = "fop{$usedFopIndex}_{$amount}";
         if (isset($amountsHistory[$orderId]) && in_array($amountLockKey, $amountsHistory[$orderId])) {
             $msg = "Сума {$amount} для {$fopLabel} вже була успішно повернена для замовлення {$orderId} раніше. Повторне повернення тієї ж самої суми заблоковано системою.";
-            logMessage($orderId, "ERROR: {$msg}", $logFile);
+            logMessage($orderId, "ERROR [{$fopLabel}]: {$msg}", $logFile);
             throw new Exception($msg);
         }
 
@@ -820,7 +830,7 @@ try {
             if (!empty($ibanKey)) {
                 $logText .= " | ФОП: {$ibanKey}";
             }
-            logMessage($orderId, "ERROR: {$logText}", $logFile);
+            logMessage($orderId, "ERROR [{$fopLabel}]: {$logText}", $logFile);
             $results[] = "[{$fopLabel}] ERROR | {$errMsg}";
         }
     }
@@ -851,8 +861,8 @@ try {
     if (!empty($ibanKey)) {
         $logText .= " | ФОП: {$ibanKey}";
     }
-    
-    logMessage($orderIdForError, "ERROR: {$logText}", $logFile);
+    $fopTag = ($currentFopIndex === 1 || $currentFopIndex === 2) ? " [ФОП {$currentFopIndex}]" : '';
+    logMessage($orderIdForError, "ERROR{$fopTag}: {$logText}", $logFile);
     echo $statusText . " | " . $commentText;
 
 } finally {

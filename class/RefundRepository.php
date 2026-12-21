@@ -34,18 +34,23 @@ class RefundRepository
     }
 
     /**
-     * Створення таблиць для логів і замовлень, якщо вони ще не існують.
+     * Створення та міграція таблиць для логів і замовлень.
      */
     public function ensureTables(): void
     {
         $sqlOrders = "CREATE TABLE IF NOT EXISTS refund_orders (
-            `order_id` VARCHAR(64) NOT NULL PRIMARY KEY,
+            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            `order_id` VARCHAR(64) NOT NULL,
+            `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT',
             `status` VARCHAR(32) NOT NULL DEFAULT 'INFO',
             `payment_system` VARCHAR(255) NULL,
             `system_type` VARCHAR(64) NULL,
+            `amount` DECIMAL(12,2) NULL,
             `latest_msg` TEXT NULL,
             `updated_at` DATETIME NOT NULL,
             `created_at` DATETIME NOT NULL,
+            UNIQUE KEY `uniq_order_refund` (`order_id`, `refund_key`),
+            INDEX `idx_order_id` (`order_id`),
             INDEX `idx_updated_at` (`updated_at`),
             INDEX `idx_status` (`status`),
             INDEX `idx_system_type` (`system_type`)
@@ -54,15 +59,81 @@ class RefundRepository
         $sqlLogs = "CREATE TABLE IF NOT EXISTS refund_logs (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
             `order_id` VARCHAR(64) NOT NULL,
+            `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT',
             `status` VARCHAR(32) NOT NULL DEFAULT 'INFO',
             `message` TEXT NOT NULL,
             `created_at` DATETIME NOT NULL,
             INDEX `idx_order_id` (`order_id`),
+            INDEX `idx_order_refund` (`order_id`, `refund_key`),
             INDEX `idx_created_at` (`created_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
 
         $this->pdo->exec($sqlOrders);
         $this->pdo->exec($sqlLogs);
+
+        $this->migrateSchemaIfNeeded();
+    }
+
+    /**
+     * Автоматична міграція зі старої схеми (1 рядок на order_id) на розділену (1 рядок на order_id + refund_key).
+     */
+    private function migrateSchemaIfNeeded(): void
+    {
+        $hasOrdersKey = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'refund_key'")->fetch();
+        $hasOrdersAmount = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'amount'")->fetch();
+        $hasLogsKey   = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_logs LIKE 'refund_key'")->fetch();
+
+        if (!$hasLogsKey) {
+            $this->pdo->exec("ALTER TABLE refund_logs ADD COLUMN `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT' AFTER `order_id`, ADD INDEX `idx_order_refund` (`order_id`, `refund_key`)");
+        }
+
+        $needsRebuild = false;
+
+        if (!$hasOrdersKey) {
+            $this->pdo->exec("ALTER TABLE refund_orders DROP PRIMARY KEY, ADD COLUMN `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST, ADD COLUMN `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT' AFTER `order_id`, ADD UNIQUE KEY `uniq_order_refund` (`order_id`, `refund_key`), ADD INDEX `idx_order_id` (`order_id`)");
+            $needsRebuild = true;
+        }
+
+        if (!$hasOrdersAmount) {
+            $this->pdo->exec("ALTER TABLE refund_orders ADD COLUMN `amount` DECIMAL(12,2) NULL AFTER `system_type`");
+            $needsRebuild = true;
+        }
+
+        if ($needsRebuild) {
+            $this->rebuildOrdersFromLogs();
+        }
+    }
+
+    /**
+     * Перебудова зведеної таблиці refund_orders з refund_logs (розділення ФОП 1 / ФОП 2 тощо).
+     */
+    public function rebuildOrdersFromLogs(): void
+    {
+        $this->pdo->exec("TRUNCATE TABLE refund_orders");
+
+        $stmt = $this->pdo->query("SELECT `id`, `order_id`, `status`, `message`, `created_at` FROM refund_logs ORDER BY `created_at` ASC, `id` ASC");
+        $logs = $stmt->fetchAll();
+
+        $updateLog = $this->pdo->prepare("UPDATE refund_logs SET `refund_key` = ? WHERE `id` = ?");
+        $systemToKey = [];
+
+        foreach ($logs as $log) {
+            $oid = $log['order_id'];
+            $msg = $log['message'];
+            $date = $log['created_at'];
+            $status = $log['status'];
+
+            list($detectedSystem, $detectedType) = $this->detectSystem($msg);
+            $detectedAmount = $this->extractAmount($msg);
+            $refundKey = $this->resolveRefundKeyFromMemory($oid, $msg, $detectedSystem, $systemToKey);
+
+            if ($detectedSystem !== null && !isset($systemToKey[$oid][$detectedSystem])) {
+                $systemToKey[$oid][$detectedSystem] = $refundKey;
+            }
+
+            $updateLog->execute([$refundKey, $log['id']]);
+            $this->upsertOrderSummary($oid, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $msg, $date);
+        }
     }
 
     /**
@@ -84,29 +155,98 @@ class RefundRepository
         $status = $this->extractStatus($message);
         $cleanMessage = $this->cleanMessageText($message);
 
-        // 1. Запис у повний журнал подій
-        $stmtLog = $this->pdo->prepare("INSERT INTO refund_logs (`order_id`, `status`, `message`, `created_at`) VALUES (?, ?, ?, ?)");
-        $stmtLog->execute([$orderId, $status, $cleanMessage, $date]);
-
-        // 2. Визначення платіжної системи
+        // 1. Отримуємо платіжну систему, суму та ключ повернення (ФОП 1 / ФОП 2 / система)
         list($detectedSystem, $detectedType) = $this->detectSystem($message);
+        $detectedAmount = $this->extractAmount($message);
+        $refundKey = $this->resolveRefundKey($orderId, $message, $detectedSystem);
+
+        // 2. Запис у повний журнал подій
+        $stmtLog = $this->pdo->prepare("INSERT INTO refund_logs (`order_id`, `refund_key`, `status`, `message`, `created_at`) VALUES (?, ?, ?, ?, ?)");
+        $stmtLog->execute([$orderId, $refundKey, $status, $cleanMessage, $date]);
 
         // 3. Оновлення / створення запису в зведеній таблиці refund_orders
-        $existing = $this->pdo->prepare("SELECT * FROM refund_orders WHERE `order_id` = ? LIMIT 1");
-        $existing->execute([$orderId]);
+        $this->upsertOrderSummary($orderId, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $cleanMessage, $date);
+    }
+
+    /**
+     * Визначає ключ повернення (refund_key), щоб розділяти кілька повернень у межах одного замовлення.
+     */
+    private function resolveRefundKey(string $orderId, string $message, ?string $detectedSystem): string
+    {
+        if (preg_match('/\[(ФОП\s*\d+)\]/ui', $message, $m)) {
+            return mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
+        }
+
+        if ($detectedSystem !== null) {
+            $stmt = $this->pdo->prepare("SELECT `refund_key` FROM refund_orders WHERE `order_id` = ? AND `payment_system` = ? LIMIT 1");
+            $stmt->execute([$orderId, $detectedSystem]);
+            $existingKey = $stmt->fetchColumn();
+            if ($existingKey !== false && $existingKey !== '') {
+                return (string)$existingKey;
+            }
+
+            if (preg_match('/\b(ФОП\s*\d+)\b/ui', $message, $m)) {
+                return mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
+            }
+
+            return mb_substr($detectedSystem, 0, 128);
+        }
+
+        return 'DEFAULT';
+    }
+
+    /**
+     * Варіант resolveRefundKey для швидкої перебудови таблиці з пам'яті.
+     */
+    private function resolveRefundKeyFromMemory(string $orderId, string $message, ?string $detectedSystem, array $systemToKey): string
+    {
+        if (preg_match('/\[(ФОП\s*\d+)\]/ui', $message, $m)) {
+            return mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
+        }
+
+        if ($detectedSystem !== null) {
+            if (isset($systemToKey[$orderId][$detectedSystem])) {
+                return $systemToKey[$orderId][$detectedSystem];
+            }
+            if (preg_match('/\b(ФОП\s*\d+)\b/ui', $message, $m)) {
+                return mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
+            }
+            return mb_substr($detectedSystem, 0, 128);
+        }
+
+        return 'DEFAULT';
+    }
+
+    /**
+     * Створює або оновлює рядок у зведеній таблиці refund_orders для пари (order_id, refund_key).
+     */
+    private function upsertOrderSummary(
+        string $orderId,
+        string $refundKey,
+        string $status,
+        ?string $detectedSystem,
+        ?string $detectedType,
+        ?float $detectedAmount,
+        string $cleanMessage,
+        string $date
+    ): void {
+        $existing = $this->pdo->prepare("SELECT * FROM refund_orders WHERE `order_id` = ? AND `refund_key` = ? LIMIT 1");
+        $existing->execute([$orderId, $refundKey]);
         $row = $existing->fetch();
 
         $ranks = ['INFO' => 1, 'WARNING' => 2, 'ERROR' => 3, 'SUCCESS' => 4];
 
         if (!$row) {
             $stmtInsert = $this->pdo->prepare("INSERT INTO refund_orders 
-                (`order_id`, `status`, `payment_system`, `system_type`, `latest_msg`, `created_at`, `updated_at`) 
-                VALUES (?, ?, ?, ?, ?, ?, ?)");
+                (`order_id`, `refund_key`, `status`, `payment_system`, `system_type`, `amount`, `latest_msg`, `created_at`, `updated_at`) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
             $stmtInsert->execute([
                 $orderId,
+                $refundKey,
                 $status,
                 $detectedSystem,
                 $detectedType,
+                $detectedAmount,
                 $cleanMessage,
                 $date,
                 $date
@@ -114,8 +254,8 @@ class RefundRepository
         } else {
             $currentRank = $ranks[$row['status']] ?? 1;
             $newRank = $ranks[$status] ?? 1;
-            
-            // Зберігаємо важливіший статус (наприклад, якщо був SUCCESS або став SUCCESS)
+
+            // Зберігаємо важливіший статус (наприклад, якщо був SUCCESS або став SUCCESS для цього конкретного повернення)
             $finalStatus = $row['status'];
             if ($status === 'SUCCESS' || ($newRank >= $currentRank && $row['status'] !== 'SUCCESS')) {
                 $finalStatus = $status;
@@ -123,21 +263,24 @@ class RefundRepository
 
             $finalSystem = $detectedSystem ?: $row['payment_system'];
             $finalType = $detectedType ?: $row['system_type'];
+            $finalAmount = $detectedAmount !== null ? $detectedAmount : $row['amount'];
 
             $stmtUpdate = $this->pdo->prepare("UPDATE refund_orders SET 
                 `status` = ?, 
                 `payment_system` = ?, 
                 `system_type` = ?, 
+                `amount` = ?, 
                 `latest_msg` = ?, 
                 `updated_at` = ? 
-                WHERE `order_id` = ?");
+                WHERE `id` = ?");
             $stmtUpdate->execute([
                 $finalStatus,
                 $finalSystem,
                 $finalType,
+                $finalAmount,
                 $cleanMessage,
                 $date,
-                $orderId
+                $row['id']
             ]);
         }
     }
@@ -179,6 +322,38 @@ class RefundRepository
             $params[] = trim($filters['system_type']);
         }
 
+        // Фільтр за слотом ФОП (ФОП 1 / ФОП 2 / DEFAULT)
+        if (!empty($filters['refund_key']) && $filters['refund_key'] !== 'all') {
+            $where[] = "`refund_key` = ?";
+            $params[] = trim($filters['refund_key']);
+        }
+
+        // Фільтр за конкретним ФОП / рахунком
+        if (!empty($filters['payment_system']) && $filters['payment_system'] !== 'all') {
+            $where[] = "`payment_system` = ?";
+            $params[] = trim($filters['payment_system']);
+        }
+
+        // Фільтр за датою (з / по)
+        if (!empty($filters['date_from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $filters['date_from'])) {
+            $where[] = "`updated_at` >= ?";
+            $params[] = $filters['date_from'] . ' 00:00:00';
+        }
+        if (!empty($filters['date_to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $filters['date_to'])) {
+            $where[] = "`updated_at` <= ?";
+            $params[] = $filters['date_to'] . ' 23:59:59';
+        }
+
+        // Фільтр за сумою (від / до)
+        if (isset($filters['amount_min']) && $filters['amount_min'] !== '' && is_numeric($filters['amount_min'])) {
+            $where[] = "`amount` >= ?";
+            $params[] = (float)$filters['amount_min'];
+        }
+        if (isset($filters['amount_max']) && $filters['amount_max'] !== '' && is_numeric($filters['amount_max'])) {
+            $where[] = "`amount` <= ?";
+            $params[] = (float)$filters['amount_max'];
+        }
+
         $whereClause = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
 
         // 1. Отримуємо загальну кількість записів
@@ -194,18 +369,18 @@ class RefundRepository
         $offset = ($page - 1) * $perPage;
 
         // 2. Отримуємо дані поточної сторінки
-        $dataSql = "SELECT * FROM refund_orders {$whereClause} ORDER BY `updated_at` DESC LIMIT {$offset}, {$perPage}";
+        $dataSql = "SELECT * FROM refund_orders {$whereClause} ORDER BY `updated_at` DESC, `id` DESC LIMIT {$offset}, {$perPage}";
         $stmtData = $this->pdo->prepare($dataSql);
         $stmtData->execute($params);
         $rawOrders = $stmtData->fetchAll();
 
         // 3. Завантажуємо детальні логи для всіх замовлень на цій сторінці
-        $orderIds = array_column($rawOrders, 'order_id');
+        $orderIds = array_values(array_unique(array_column($rawOrders, 'order_id')));
         $messagesByOrder = [];
 
         if (!empty($orderIds)) {
             $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
-            $logsSql = "SELECT `order_id`, `status`, `message`, `created_at` 
+            $logsSql = "SELECT `order_id`, `refund_key`, `status`, `message`, `created_at` 
                         FROM refund_logs 
                         WHERE `order_id` IN ({$placeholders}) 
                         ORDER BY `created_at` DESC, `id` DESC";
@@ -215,10 +390,11 @@ class RefundRepository
 
             foreach ($allLogs as $logRow) {
                 $oid = $logRow['order_id'];
-                if (!isset($messagesByOrder[$oid])) {
-                    $messagesByOrder[$oid] = [];
+                $rkey = $logRow['refund_key'] ?: 'DEFAULT';
+                if (!isset($messagesByOrder[$oid][$rkey])) {
+                    $messagesByOrder[$oid][$rkey] = [];
                 }
-                $messagesByOrder[$oid][] = [
+                $messagesByOrder[$oid][$rkey][] = [
                     'date' => $logRow['created_at'],
                     'status' => $logRow['status'],
                     'text' => $logRow['message'],
@@ -230,20 +406,27 @@ class RefundRepository
         $orders = [];
         foreach ($rawOrders as $row) {
             $oid = $row['order_id'];
+            $rkey = $row['refund_key'] ?: 'DEFAULT';
             $orders[] = [
+                'id' => (int)$row['id'],
                 'order_id' => $oid,
+                'refund_key' => $rkey,
                 'date' => $row['updated_at'],
                 'status' => $row['status'],
                 'system' => $row['payment_system'] ?: 'Невідомо',
                 'system_type' => $row['system_type'] ?: 'unknown',
+                'amount' => $row['amount'] !== null ? (float)$row['amount'] : null,
                 'latest_msg' => $row['latest_msg'] ?? '',
-                'messages' => $messagesByOrder[$oid] ?? []
+                'messages' => $messagesByOrder[$oid][$rkey] ?? []
             ];
         }
+
+        $availableSystems = $this->pdo->query("SELECT DISTINCT `payment_system` FROM refund_orders WHERE `payment_system` IS NOT NULL AND `payment_system` != '' ORDER BY `payment_system` ASC")->fetchAll(PDO::FETCH_COLUMN);
 
         return [
             'success' => true,
             'history' => $orders,
+            'available_systems' => $availableSystems,
             'pagination' => [
                 'current_page' => $page,
                 'per_page' => $perPage,
@@ -363,15 +546,22 @@ class RefundRepository
     private function detectSystem(string $message): array
     {
         $foundFop = null;
-        if (preg_match('/ФОП: (.*?)$/ui', $message, $m)) {
+        if (preg_match('/ФОП:\s*(.+?)(?:,\s*сума:\s*[\d.,\s]+)?$/ui', $message, $m)) {
             $foundFop = trim($m[1]);
-        } elseif (preg_match('/ключ.*?: (.*?)$/ui', $message, $m)) {
+        } elseif (preg_match('/ключ.*?:\s*(.+?)$/ui', $message, $m)) {
             $foundFop = trim($m[1]);
         }
 
         if ($foundFop) {
             $system = $foundFop;
             $systemType = $this->refundConfig[$foundFop]['type'] ?? 'unknown';
+            if ($systemType === 'unknown') {
+                $lowerSys = mb_strtolower($foundFop);
+                if (strpos($lowerSys, 'liqpay') !== false) $systemType = 'liqpay';
+                elseif (strpos($lowerSys, 'частинами') !== false || strpos($lowerSys, 'payparts') !== false) $systemType = 'privat_payparts';
+                elseif (strpos($lowerSys, 'приват') !== false) $systemType = 'privatbank';
+                elseif (strpos($lowerSys, 'моно') !== false || strpos($lowerSys, 'monobank') !== false) $systemType = 'monobank';
+            }
             return [$system, $systemType];
         }
 
@@ -387,6 +577,20 @@ class RefundRepository
         }
 
         return [null, null];
+    }
+
+    /**
+     * Витягує суму повернення з повідомлення логу (наприклад, "сума: 2791").
+     */
+    private function extractAmount(string $message): ?float
+    {
+        if (preg_match('/сума:\s*([\d\s.,]+)/ui', $message, $m)) {
+            $num = (float)str_replace([' ', ','], ['', '.'], trim($m[1]));
+            if ($num > 0) {
+                return $num;
+            }
+        }
+        return null;
     }
 }
 

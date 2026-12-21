@@ -317,14 +317,14 @@
 
             <div class="card shadow-sm border-0">
                 <div class="card-header bg-white py-3">
-                    <div class="row g-2 align-items-center">
+                    <div class="row g-2 align-items-center mb-2">
                         <div class="col-md-3">
                             <div class="input-group input-group-sm">
                                 <span class="input-group-text bg-light border-end-0"><i class="fas fa-search text-muted"></i></span>
                                 <input type="text" id="refundSearchInput" class="form-control border-start-0" placeholder="Пошук (ID, коментар)...">
                             </div>
                         </div>
-                        <div class="col-md-3">
+                        <div class="col-md-2">
                             <select id="refundStatusFilter" class="form-select form-select-sm">
                                 <option value="">Всі статуси</option>
                                 <option value="SUCCESS">Успішно (SUCCESS)</option>
@@ -333,16 +333,55 @@
                                 <option value="INFO">Інфо (INFO)</option>
                             </select>
                         </div>
-                        <div class="col-md-3">
+                        <div class="col-md-2">
                             <select id="refundSystemFilter" class="form-select form-select-sm">
-                                <option value="all">Всі платіжні системи</option>
+                                <option value="all">Всі системи</option>
                                 <option value="privat_payparts">Оплата частинами (Приват)</option>
                                 <option value="liqpay">LiqPay</option>
                                 <option value="privatbank">ПриватБанк</option>
                                 <option value="monobank">Monobank</option>
                             </select>
                         </div>
-                        <div class="col-md-3 d-flex justify-content-end align-items-center gap-2">
+                        <div class="col-md-3">
+                            <select id="refundAccountFilter" class="form-select form-select-sm">
+                                <option value="all">Всі рахунки / ФОП</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <select id="refundFopFilter" class="form-select form-select-sm">
+                                <option value="all">Всі черги (ФОП 1/2)</option>
+                                <option value="ФОП 1">ФОП 1</option>
+                                <option value="ФОП 2">ФОП 2</option>
+                                <option value="DEFAULT">Загальні</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="row g-2 align-items-center">
+                        <div class="col-md-2">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-light text-muted">З</span>
+                                <input type="date" id="refundDateFrom" class="form-control" title="Дата з">
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-light text-muted">По</span>
+                                <input type="date" id="refundDateTo" class="form-control" title="Дата по">
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-light text-muted">Сума від</span>
+                                <input type="number" id="refundAmountMin" class="form-control" placeholder="0" min="0" step="1">
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="input-group input-group-sm">
+                                <span class="input-group-text bg-light text-muted">до</span>
+                                <input type="number" id="refundAmountMax" class="form-control" placeholder="∞" min="0" step="1">
+                            </div>
+                        </div>
+                        <div class="col-md-4 d-flex justify-content-end align-items-center gap-2">
                             <div class="d-flex align-items-center gap-1">
                                 <span class="small text-muted text-nowrap">По:</span>
                                 <select id="refundPerPageSelect" class="form-select form-select-sm" style="width: 75px;">
@@ -352,6 +391,7 @@
                                     <option value="100">100</option>
                                 </select>
                             </div>
+                            <button class="btn btn-sm btn-outline-secondary text-nowrap" onclick="resetRefundFilters()" title="Скинути всі фільтри"><i class="fas fa-times"></i> Скинути</button>
                             <button class="btn btn-sm btn-primary text-nowrap" onclick="loadRefundHistory(1)"><i class="fas fa-sync"></i> Оновити</button>
                         </div>
                     </div>
@@ -363,8 +403,9 @@
                             <thead class="table-light">
                                 <tr>
                                     <th style="width: 160px;">Останнє оновлення</th>
-                                    <th style="width: 140px;">Замовлення</th>
+                                    <th style="width: 165px;">Замовлення</th>
                                     <th style="width: 220px;">Система</th>
+                                    <th style="width: 105px;">Сума</th>
                                     <th style="width: 110px;">Статус</th>
                                     <th>Повідомлення</th>
                                     <th style="width: 180px;" class="text-end">Дії</th>
@@ -715,11 +756,17 @@
         async function loadRefundHistory(page = 1) {
             currentRefundPage = page;
             const tbody = document.getElementById('refundsTableBody');
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">Завантаження з бази даних...</div></td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">Завантаження з бази даних...</div></td></tr>';
             
             const search = document.getElementById('refundSearchInput')?.value || '';
             const status = document.getElementById('refundStatusFilter')?.value || '';
             const systemType = document.getElementById('refundSystemFilter')?.value || 'all';
+            const paymentSystem = document.getElementById('refundAccountFilter')?.value || 'all';
+            const refundKey = document.getElementById('refundFopFilter')?.value || 'all';
+            const dateFrom = document.getElementById('refundDateFrom')?.value || '';
+            const dateTo = document.getElementById('refundDateTo')?.value || '';
+            const amountMin = document.getElementById('refundAmountMin')?.value || '';
+            const amountMax = document.getElementById('refundAmountMax')?.value || '';
             const perPage = document.getElementById('refundPerPageSelect')?.value || '25';
 
             try {
@@ -729,16 +776,34 @@
                     per_page: perPage,
                     search: search,
                     status: status,
-                    system_type: systemType
+                    system_type: systemType,
+                    payment_system: paymentSystem,
+                    refund_key: refundKey,
+                    date_from: dateFrom,
+                    date_to: dateTo,
+                    amount_min: amountMin,
+                    amount_max: amountMax
                 });
 
                 const res = await fetch(`${API_URL}?${params.toString()}`);
                 const data = await res.json();
                 
                 if (data.success) {
+                    const accountSelect = document.getElementById('refundAccountFilter');
+                    if (accountSelect && Array.isArray(data.available_systems)) {
+                        const prevVal = accountSelect.value || 'all';
+                        accountSelect.innerHTML = '<option value="all">Всі рахунки / ФОП</option>';
+                        data.available_systems.forEach(sys => {
+                            const opt = document.createElement('option');
+                            opt.value = sys;
+                            opt.textContent = sys;
+                            if (sys === prevVal) opt.selected = true;
+                            accountSelect.appendChild(opt);
+                        });
+                    }
                     tbody.innerHTML = '';
                     if (!data.history || data.history.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
+                        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
                     } else {
                         data.history.forEach(item => {
                             let statusBadge = `<span class="badge bg-secondary">${item.status}</span>`;
@@ -774,16 +839,24 @@
                                 return `<div class="mb-1"><small class="text-muted" style="font-family: monospace;">[${msg.date}]</small> ${badge} <small class="text-break">${msg.text}</small></div>`;
                             }).join('');
                             
-                            const detailsId = 'details_' + item.order_id.toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
+                            const detailsId = 'details_' + (item.id ? item.id : (item.order_id + '_' + (item.refund_key || 'DEFAULT')).toString().replace(/[^a-zA-Z0-9_\-]/g, '_'));
+                            const fopBadge = (item.refund_key && item.refund_key !== 'DEFAULT')
+                                ? `<span class="badge bg-light text-secondary border ms-1" style="font-size: 0.72rem;">${item.refund_key}</span>`
+                                : '';
                             const orderLink = item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM'
-                                ? `<a href="https://twice1.keycrm.app/app/orders/view/${item.order_id}" target="_blank" class="text-decoration-none">#${item.order_id} <i class="fas fa-external-link-alt small"></i></a>`
-                                : `#${item.order_id}`;
+                                ? `<a href="https://twice1.keycrm.app/app/orders/view/${item.order_id}" target="_blank" class="text-decoration-none">#${item.order_id} <i class="fas fa-external-link-alt small"></i></a>${fopBadge}`
+                                : `#${item.order_id}${fopBadge}`;
                             
+                            const amountText = (item.amount !== null && item.amount !== undefined && item.amount > 0)
+                                ? `<span class="fw-semibold text-nowrap">${Number(item.amount).toLocaleString('uk-UA')} грн</span>`
+                                : '<span class="text-muted">—</span>';
+
                             tbody.innerHTML += `
                                 <tr>
                                     <td class="text-nowrap small text-muted">${item.date}</td>
                                     <td><strong>${orderLink}</strong></td>
                                     <td>${systemBadge}</td>
+                                    <td>${amountText}</td>
                                     <td>${statusBadge}</td>
                                     <td class="text-break small">${item.latest_msg}</td>
                                     <td class="text-nowrap text-end">
@@ -803,8 +876,8 @@
                                     </td>
                                 </tr>
                                 <tr class="collapse" id="${detailsId}">
-                                    <td colspan="6" class="bg-light p-3 border-bottom">
-                                        <div class="mb-2"><strong>Усі логи по замовленню #${item.order_id} (${(item.messages || []).length} записів):</strong></div>
+                                    <td colspan="7" class="bg-light p-3 border-bottom">
+                                        <div class="mb-2"><strong>Усі логи по замовленню #${item.order_id}${item.refund_key && item.refund_key !== 'DEFAULT' ? ' (' + item.refund_key + ')' : ''} (${(item.messages || []).length} записів):</strong></div>
                                         ${detailsHtml || '<div class="text-muted small">Немає додаткових деталей</div>'}
                                     </td>
                                 </tr>
@@ -816,7 +889,7 @@
                     showToast('Помилка: ' + (data.message || 'Не вдалося завантажити історію'), 'danger');
                 }
             } catch (err) {
-                tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="7" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
                 showToast('Помилка завантаження історії повернень', 'danger');
             }
         }
@@ -912,8 +985,42 @@
 
             document.getElementById('refundStatusFilter')?.addEventListener('change', () => loadRefundHistory(1));
             document.getElementById('refundSystemFilter')?.addEventListener('change', () => loadRefundHistory(1));
+            document.getElementById('refundAccountFilter')?.addEventListener('change', () => loadRefundHistory(1));
+            document.getElementById('refundFopFilter')?.addEventListener('change', () => loadRefundHistory(1));
+            document.getElementById('refundDateFrom')?.addEventListener('change', () => loadRefundHistory(1));
+            document.getElementById('refundDateTo')?.addEventListener('change', () => loadRefundHistory(1));
             document.getElementById('refundPerPageSelect')?.addEventListener('change', () => loadRefundHistory(1));
+
+            ['refundAmountMin', 'refundAmountMax'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    let t = null;
+                    el.addEventListener('input', () => {
+                        clearTimeout(t);
+                        t = setTimeout(() => loadRefundHistory(1), 400);
+                    });
+                }
+            });
         });
+
+        function resetRefundFilters() {
+            const defaults = {
+                refundSearchInput: '',
+                refundStatusFilter: '',
+                refundSystemFilter: 'all',
+                refundAccountFilter: 'all',
+                refundFopFilter: 'all',
+                refundDateFrom: '',
+                refundDateTo: '',
+                refundAmountMin: '',
+                refundAmountMax: ''
+            };
+            Object.entries(defaults).forEach(([id, val]) => {
+                const el = document.getElementById(id);
+                if (el) el.value = val;
+            });
+            loadRefundHistory(1);
+        }
 
         // Uploads Management
         let currentUploadDir = '';

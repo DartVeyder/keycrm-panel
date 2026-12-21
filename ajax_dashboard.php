@@ -75,16 +75,28 @@ if ($action === 'get_refund_history') {
         $repo->importFromLogFile(__DIR__ . '/logs/refund.log');
     }
 
-    $page       = isset($_GET['page']) ? (int)$_GET['page'] : 1;
-    $perPage    = isset($_GET['per_page']) ? (int)$_GET['per_page'] : 25;
-    $search     = isset($_GET['search']) ? trim($_GET['search']) : '';
-    $status     = isset($_GET['status']) ? trim($_GET['status']) : '';
-    $systemType = isset($_GET['system_type']) ? trim($_GET['system_type']) : '';
+    $page          = isset($_GET['page']) ? (int)$_GET['page'] : 1;
+    $perPage       = isset($_GET['per_page']) ? (int)$_GET['per_page'] : 25;
+    $search        = isset($_GET['search']) ? trim($_GET['search']) : '';
+    $status        = isset($_GET['status']) ? trim($_GET['status']) : '';
+    $systemType    = isset($_GET['system_type']) ? trim($_GET['system_type']) : '';
+    $refundKey     = isset($_GET['refund_key']) ? trim($_GET['refund_key']) : '';
+    $paymentSystem = isset($_GET['payment_system']) ? trim($_GET['payment_system']) : '';
+    $dateFrom      = isset($_GET['date_from']) ? trim($_GET['date_from']) : '';
+    $dateTo        = isset($_GET['date_to']) ? trim($_GET['date_to']) : '';
+    $amountMin     = isset($_GET['amount_min']) ? trim($_GET['amount_min']) : '';
+    $amountMax     = isset($_GET['amount_max']) ? trim($_GET['amount_max']) : '';
 
     $filters = [
-        'search'      => $search,
-        'status'      => $status,
-        'system_type' => $systemType,
+        'search'         => $search,
+        'status'         => $status,
+        'system_type'    => $systemType,
+        'refund_key'     => $refundKey,
+        'payment_system' => $paymentSystem,
+        'date_from'      => $dateFrom,
+        'date_to'        => $dateTo,
+        'amount_min'     => $amountMin,
+        'amount_max'     => $amountMax,
     ];
 
     $result = $repo->getPaginatedHistory($page, $perPage, $filters);
