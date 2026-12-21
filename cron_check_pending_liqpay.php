@@ -3,18 +3,21 @@ require_once(__DIR__ . '/vendor/autoload.php');
 require_once(__DIR__ . '/config.php');
 require_once(__DIR__ . '/class/KeyCrmV2.php');
 require_once(__DIR__ . '/class/LiqPayPayment.php');
+require_once(__DIR__ . '/class/PrivatBankPayment.php');
+require_once(__DIR__ . '/class/RefundRepository.php');
 require_once(__DIR__ . '/refund_config.php');
 require_once(__DIR__ . '/class/SyncLogger.php');
 
 $logger = new SyncLogger(__DIR__ . '/logs', true, true, 'liqpay_check_');
 $keyCrm = new KeyCrmV2();
+$refundRepo = new RefundRepository();
 
 // Статуси, що означають "Повернення" (згідно webhook_change_order_status.php)
 $statusIds = [31, 33, 34, 39, 79, 80, 115, 11, 38, 40, 117, 116];
 // Додаємо сортування за часом оновлення, щоб найсвіжіші були першими
 $filter = "filter[status_id]=" . implode(',', $statusIds) . "&sort=-updated_at";
 
-$logger->info("Запуск CRON перевірки ЗАВИСЛИХ платежів LiqPay");
+$logger->info("Запуск CRON перевірки ЗАВИСЛИХ платежів LiqPay та ПриватБанк");
 
 // Беремо 10 сторінок (до 500 останніх оновлених замовлень)
 $ordersList = $keyCrm->orders($filter, 10);
@@ -149,6 +152,83 @@ foreach ($ordersList as $order) {
 
     $isPending1 = strpos($comment1, 'Запит відправлено LiqPay, статус:') !== false && strpos($comment1, 'success') === false && strpos($comment1, 'reversed') === false && strpos($comment1, 'ПОМИЛКА') === false;
     $isPending2 = strpos($comment2, 'Запит відправлено LiqPay, статус:') !== false && strpos($comment2, 'success') === false && strpos($comment2, 'reversed') === false && strpos($comment2, 'ПОМИЛКА') === false;
+
+    $isPrivatCheckNeeded = function (string $comment, ?string $ibanKey) use ($config): bool {
+        if ($comment === '' || strpos($comment, '[ПриватБанк: проведено') !== false) {
+            return false;
+        }
+        $looksPrivatComment = (
+            strpos($comment, 'Платіж №AC') !== false ||
+            strpos($comment, 'Запит відправлено, але ref не отримано') !== false ||
+            strpos($comment, 'ACM0006') !== false ||
+            strpos($comment, 'Uncaught error') !== false ||
+            strpos($comment, 'Тимчасовий збій') !== false ||
+            stripos($comment, 'таймаут') !== false
+        );
+        if (!$looksPrivatComment) {
+            return false;
+        }
+        if (empty($ibanKey)) {
+            return false;
+        }
+        list(, $cfg) = resolveFopConfigLocal($ibanKey, $config);
+        return $cfg && (($cfg['type'] ?? '') === 'privatbank') && !empty($cfg['token']) && !empty($cfg['my_iban']);
+    };
+
+    $isPrivat1 = $isPrivatCheckNeeded($comment1, $customFields['OR_1047'] ?? null);
+    $isPrivat2 = $isPrivatCheckNeeded($comment2, $customFields['OR_1060'] ?? null);
+
+    if (!$isPending1 && !$isPending2 && !$isPrivat1 && !$isPrivat2) {
+        continue;
+    }
+
+    // Окремо перевіряємо повернення ПриватБанку через виписку Автоклієнта
+    $privatFopsToCheck = [];
+    if ($isPrivat1) $privatFopsToCheck[1] = ['ibanField' => 'OR_1047', 'commentField' => 'OR_1046', 'amountField' => 'OR_1038', 'comment' => $comment1];
+    if ($isPrivat2) $privatFopsToCheck[2] = ['ibanField' => 'OR_1060', 'commentField' => 'OR_1080', 'amountField' => 'OR_1059', 'comment' => $comment2];
+
+    foreach ($privatFopsToCheck as $pbFopIndex => $pbFields) {
+        $pbIbanKey = $customFields[$pbFields['ibanField']] ?? '';
+        list($pbMatchedKey, $pbCfg) = resolveFopConfigLocal($pbIbanKey, $config);
+        if (!$pbCfg || empty($pbCfg['token']) || empty($pbCfg['my_iban'])) {
+            continue;
+        }
+
+        $rawAmt = $customFields[$pbFields['amountField']] ?? null;
+        $pbAmount = !empty($rawAmt) ? (float)str_replace([' ', ','], ['', '.'], (string)$rawAmt) : null;
+        $docSuffix = ($pbFopIndex === 2) ? '2' : '';
+        $docNum = "AC{$orderId}{$docSuffix}";
+
+        try {
+            $pbApi = new PrivatBankPayment($pbCfg['token']);
+            $tr = $pbApi->findRefundTransaction($pbCfg['my_iban'], $orderId, $pbAmount, null, $docNum, 14);
+            if ($tr) {
+                $pbRef = trim((string)($tr['REF'] ?? 'N/A'));
+                $pbDate = trim((string)($tr['DATE_TIME_DAT_OD_TIM_P'] ?? date('d.m.Y H:i')));
+                $note = "[ПриватБанк: проведено у виписці, REF: {$pbRef}, дата: {$pbDate}]";
+                $newComment = trim($pbFields['comment'] . ' ' . $note);
+
+                $updateFields = [
+                    ['uuid' => $pbFields['commentField'], 'value' => $newComment]
+                ];
+
+                $otherComment = ($pbFopIndex === 1) ? $comment2 : $comment1;
+                $otherHasError = (stripos($otherComment, 'помилка') !== false || stripos($otherComment, 'error') !== false);
+                if (($customFields['OR_1042'] ?? '') === 'ERROR' && !$otherHasError) {
+                    $updateFields[] = ['uuid' => 'OR_1042', 'value' => 'SUCCESS'];
+                }
+
+                $keyCrm->updateOrder($orderId, ['custom_fields' => $updateFields]);
+                $refundRepo->log($orderId, "SUCCESS [ФОП {$pbFopIndex}]: Підтверджено у виписці ПриватБанку. Ref: {$pbRef}, дата: {$pbDate} | ФОП: {$pbMatchedKey}");
+                $logger->success("ПриватБанк #{$orderId} (ФОП {$pbFopIndex}) підтверджено у виписці. REF: {$pbRef}");
+            } else {
+                $logger->info("ПриватБанк #{$orderId} (ФОП {$pbFopIndex}) ще не знайдено у виписці за 14 днів.");
+            }
+        } catch (Throwable $pbEx) {
+            $logger->warning("ПриватБанк перевірка виписки #{$orderId} (ФОП {$pbFopIndex}): " . $pbEx->getMessage());
+        }
+        sleep(1);
+    }
 
     if (!$isPending1 && !$isPending2) {
         continue;

@@ -16,6 +16,7 @@ class PrivatBankPayment
     
     // Базовий URL API
     private const BASE_URL = 'https://acp.privatbank.ua/api/proxy/payment';
+    private const STATEMENTS_URL = 'https://acp.privatbank.ua/api/statements/transactions';
     
     // Ендпоінти
     private const URL_CREATE = '/create';
@@ -63,6 +64,141 @@ class PrivatBankPayment
     public function createWithForecast(array $paymentData): array
     {
         return $this->sendPostRequest(self::URL_CREATE_PRED, $paymentData);
+    }
+
+    /**
+     * Отримання списку транзакцій (виписки) за рахунком за період через API Автоклієнта.
+     *
+     * @param string $iban IBAN рахунку ФОП/ТОВ
+     * @param string $startDate Початкова дата у форматі DD-MM-YYYY
+     * @param string $endDate Кінцева дата у форматі DD-MM-YYYY
+     * @return array Масив транзакцій
+     * @throws Exception
+     */
+    public function getTransactions(string $iban, string $startDate, string $endDate): array
+    {
+        $allTransactions = [];
+        $followId = null;
+        $maxPages = 20;
+
+        for ($page = 0; $page < $maxPages; $page++) {
+            $query = [
+                'acc'       => trim($iban),
+                'startDate' => $startDate,
+                'endDate'   => $endDate,
+                'limit'     => 100,
+            ];
+            if ($followId !== null && $followId !== '') {
+                $query['followId'] = $followId;
+            }
+
+            try {
+                $response = $this->client->request('GET', self::STATEMENTS_URL, [
+                    'headers' => [
+                        'Content-Type' => 'application/json;charset=utf8',
+                        'token'        => $this->token,
+                        'User-Agent'   => 'PrivatBank-Autoclient-PHP'
+                    ],
+                    'query' => $query
+                ]);
+
+                $statusCode = $response->getStatusCode();
+                $content = $response->getBody()->getContents();
+                $decoded = json_decode($content, true);
+
+                if (json_last_error() !== JSON_ERROR_NONE) {
+                    throw new Exception("ПриватБанк повернув некоректну відповідь виписки (помилка JSON: " . json_last_error_msg() . ")");
+                }
+
+                if ($statusCode >= 400) {
+                    $this->handleError($statusCode, $decoded);
+                }
+
+                $rows = $decoded['transactions'] ?? [];
+                if (is_array($rows)) {
+                    foreach ($rows as $row) {
+                        $allTransactions[] = $row;
+                    }
+                }
+
+                $hasNext = !empty($decoded['exist_next_page']);
+                $nextId = $decoded['next_page_id'] ?? null;
+                if (!$hasNext || empty($nextId)) {
+                    break;
+                }
+                $followId = (string)$nextId;
+            } catch (GuzzleException $e) {
+                throw new Exception("Помилка з'єднання з ПриватБанком (виписка): " . $e->getMessage());
+            }
+        }
+
+        return $allTransactions;
+    }
+
+    /**
+     * Пошук вихідної транзакції повернення у виписці ПриватБанку за останні N днів.
+     *
+     * @param string $iban IBAN рахунку ФОП/ТОВ
+     * @param string|int $orderId Номер замовлення KeyCRM
+     * @param float|null $amount Очікувана сума повернення
+     * @param string|null $ref Відомий REF платежу
+     * @param string|null $docNumber Номер документа (наприклад AC377433)
+     * @param int $daysBack Глибина пошуку у днях
+     * @return array|null Знайдена транзакція або null
+     * @throws Exception
+     */
+    public function findRefundTransaction(
+        string $iban,
+        $orderId,
+        ?float $amount = null,
+        ?string $ref = null,
+        ?string $docNumber = null,
+        int $daysBack = 14
+    ): ?array {
+        $endDate = date('d-m-Y');
+        $startDate = date('d-m-Y', strtotime("-{$daysBack} days"));
+        $transactions = $this->getTransactions($iban, $startDate, $endDate);
+
+        if (empty($transactions)) {
+            return null;
+        }
+
+        $orderIdStr = trim((string)$orderId);
+        $refClean = $ref !== null ? trim($ref) : '';
+        $docCandidates = array_filter([
+            $docNumber !== null ? trim($docNumber) : '',
+            $orderIdStr !== '' ? "AC{$orderIdStr}" : '',
+            $orderIdStr !== '' ? "AC{$orderIdStr}2" : '',
+        ]);
+
+        foreach ($transactions as $tr) {
+            // Цікавлять лише вихідні платежі (списання з рахунку ФОП)
+            $tranType = strtoupper((string)($tr['TRANTYPE'] ?? ''));
+            if ($tranType !== '' && $tranType !== 'D') {
+                continue;
+            }
+
+            $trRef = trim((string)($tr['REF'] ?? ''));
+            $trDoc = trim((string)($tr['NUM_DOC'] ?? ''));
+            $trOsnd = (string)($tr['OSND'] ?? '');
+            $trSum = isset($tr['SUM']) ? (float)$tr['SUM'] : (isset($tr['SUM_E']) ? (float)$tr['SUM_E'] : 0.0);
+
+            if ($refClean !== '' && $trRef !== '' && strcasecmp($trRef, $refClean) === 0) {
+                return $tr;
+            }
+
+            if ($trDoc !== '' && in_array($trDoc, $docCandidates, true)) {
+                return $tr;
+            }
+
+            if ($orderIdStr !== '' && preg_match('/\b' . preg_quote($orderIdStr, '/') . '\b/', $trOsnd)) {
+                if ($amount === null || $amount <= 0 || abs($trSum - $amount) < 0.05) {
+                    return $tr;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

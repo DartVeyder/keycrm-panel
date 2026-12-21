@@ -113,6 +113,107 @@ if ($action === 'sync_refund_history') {
     echo json_encode(['success' => true, 'imported' => $imported]);
     exit;
 }
+
+if ($action === 'check_privat_status') {
+    require_once __DIR__ . '/class/PrivatBankPayment.php';
+    require_once __DIR__ . '/class/RefundRepository.php';
+    require_once __DIR__ . '/class/Base.php';
+    require_once __DIR__ . '/class/KeyCrmV2.php';
+    require __DIR__ . '/refund_config.php';
+
+    $orderId = trim($_GET['order_id'] ?? $_POST['order_id'] ?? '');
+    $paymentSystem = trim($_GET['payment_system'] ?? $_POST['payment_system'] ?? '');
+    $refundKey = trim($_GET['refund_key'] ?? $_POST['refund_key'] ?? 'DEFAULT');
+    $amountRaw = $_GET['amount'] ?? $_POST['amount'] ?? null;
+    $amount = ($amountRaw !== null && $amountRaw !== '' && is_numeric($amountRaw)) ? (float)$amountRaw : null;
+
+    if ($orderId === '' || $orderId === 'UNKNOWN' || $orderId === 'SYSTEM') {
+        echo json_encode(['success' => false, 'message' => 'Некоректний номер замовлення'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $cfg = $config[$paymentSystem] ?? null;
+    $matchedName = $paymentSystem;
+    if (!$cfg) {
+        foreach ($config as $fopName => $fopCfg) {
+            if (($fopCfg['type'] ?? '') === 'privatbank' && mb_stripos($fopName, $paymentSystem) !== false) {
+                $cfg = $fopCfg;
+                $matchedName = $fopName;
+                break;
+            }
+        }
+    }
+
+    if (!$cfg || ($cfg['type'] ?? '') !== 'privatbank' || empty($cfg['token']) || empty($cfg['my_iban'])) {
+        echo json_encode(['success' => false, 'message' => 'Не знайдено конфігурацію ПриватБанку (token / my_iban) для цього ФОП'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $fopNum = 1;
+    if (preg_match('/(\d+)/', $refundKey, $fm)) {
+        $fopNum = (int)$fm[1];
+    }
+    $docNum = 'AC' . $orderId . ($fopNum === 2 ? '2' : '');
+
+    try {
+        $pbApi = new PrivatBankPayment($cfg['token']);
+        $tr = $pbApi->findRefundTransaction($cfg['my_iban'], $orderId, $amount, null, $docNum, 14);
+
+        if ($tr) {
+            $pbRef = trim((string)($tr['REF'] ?? 'N/A'));
+            $pbDate = trim((string)($tr['DATE_TIME_DAT_OD_TIM_P'] ?? date('d.m.Y H:i')));
+            $pbSum = $tr['SUM'] ?? $tr['SUM_E'] ?? $amount;
+
+            $repo = new RefundRepository();
+            $fopTag = ($fopNum === 2) ? 'ФОП 2' : 'ФОП 1';
+            $repo->log($orderId, "SUCCESS [{$fopTag}]: Підтверджено у виписці ПриватБанку. Ref: {$pbRef}, сума: {$pbSum}, дата: {$pbDate} | ФОП: {$matchedName}");
+
+            // Оновлюємо коментар у KeyCRM, якщо ще не має цієї відмітки
+            try {
+                $keyCrm = new KeyCrmV2();
+                $crmOrder = $keyCrm->order($orderId);
+                if ($crmOrder) {
+                    $cFields = array_map(fn($v) => is_array($v) ? reset($v) : $v, array_column($crmOrder['custom_fields'] ?? [], 'value', 'uuid'));
+                    $commentField = ($fopNum === 2) ? 'OR_1080' : 'OR_1046';
+                    $existingComment = (string)($cFields[$commentField] ?? '');
+                    if (strpos($existingComment, '[ПриватБанк: проведено') === false) {
+                        $note = "[ПриватБанк: проведено у виписці, REF: {$pbRef}, дата: {$pbDate}]";
+                        $updateFields = [
+                            ['uuid' => $commentField, 'value' => trim($existingComment . ' ' . $note)]
+                        ];
+                        if (($cFields['OR_1042'] ?? '') === 'ERROR') {
+                            $updateFields[] = ['uuid' => 'OR_1042', 'value' => 'SUCCESS'];
+                        }
+                        $keyCrm->updateOrder($orderId, ['custom_fields' => $updateFields]);
+                    }
+                }
+            } catch (Throwable $crmEx) {
+                // Ігноруємо помилку оновлення KeyCRM, щоб не блокувати відповідь
+            }
+
+            echo json_encode([
+                'success' => true,
+                'found' => true,
+                'message' => "Платіж знайдено у виписці ПриватБанку! REF: {$pbRef} ({$pbDate}, {$pbSum} грн)",
+                'transaction' => [
+                    'ref' => $pbRef,
+                    'date' => $pbDate,
+                    'sum' => $pbSum,
+                    'doc' => $tr['NUM_DOC'] ?? $docNum,
+                ]
+            ], JSON_UNESCAPED_UNICODE);
+        } else {
+            echo json_encode([
+                'success' => true,
+                'found' => false,
+                'message' => 'Платіж не знайдено у виписці ПриватБанку за останні 14 днів (можливо, ще не проведений або не був створений).'
+            ], JSON_UNESCAPED_UNICODE);
+        }
+    } catch (Throwable $e) {
+        echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
 if ($action === 'read_log') {
     $file = $_GET['file'] ?? '';
     $file = basename($file); // Prevent directory traversal

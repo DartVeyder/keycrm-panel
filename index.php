@@ -947,6 +947,11 @@
                                                     <i class="fas fa-receipt"></i>
                                                 </a>
                                             ` : ''}
+                                            ${(sType === 'privatbank' && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM') ? `
+                                                <button type="button" class="btn btn-sm btn-outline-success py-0 px-2 ms-1" style="font-size: 0.8rem;" title="Перевірити статус у виписці ПриватБанку" onclick='checkPrivatRefundStatus(${JSON.stringify(item.order_id)}, ${JSON.stringify(item.system || "")}, ${JSON.stringify(item.refund_key || "DEFAULT")}, ${item.amount !== null && item.amount !== undefined ? Number(item.amount) : "null"}, this)'>
+                                                    <i class="fas fa-search-dollar"></i>
+                                                </button>
+                                            ` : ''}
                                         </td>
                                     </tr>
                                     <tr class="collapse" id="${detailsId}">
@@ -1023,6 +1028,40 @@
                     <a class="page-link" href="#" onclick="loadRefundHistory(${p.total_pages}); return false;" title="Остання сторінка">»</a>
                 </li>
             `;
+        }
+
+        async function checkPrivatRefundStatus(orderId, paymentSystem, refundKey, amount, btn) {
+            const origHtml = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+            }
+            try {
+                const params = new URLSearchParams({
+                    action: 'check_privat_status',
+                    order_id: orderId,
+                    payment_system: paymentSystem,
+                    refund_key: refundKey,
+                    amount: amount ?? ''
+                });
+                const res = await fetch(`${API_URL}?${params.toString()}`);
+                const data = await res.json();
+                if (data.success && data.found) {
+                    showToast(data.message, 'success');
+                    loadRefundHistory(currentRefundPage);
+                } else if (data.success) {
+                    showToast(data.message, 'warning');
+                } else {
+                    showToast('Помилка перевірки: ' + (data.message || 'Невідома помилка'), 'danger');
+                }
+            } catch (e) {
+                showToast('Помилка мережі при перевірці виписки ПриватБанку', 'danger');
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = origHtml;
+                }
+            }
         }
 
         async function syncRefundHistory() {
