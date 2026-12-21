@@ -38,6 +38,11 @@ class RefundRepository
      */
     public function ensureTables(): void
     {
+        $markerFile = dirname(__DIR__) . '/logs/.refund_schema_v5';
+        if (file_exists($markerFile)) {
+            return;
+        }
+
         $sqlOrders = "CREATE TABLE IF NOT EXISTS refund_orders (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
             `order_id` VARCHAR(64) NOT NULL,
@@ -48,10 +53,12 @@ class RefundRepository
             `amount` DECIMAL(12,2) NULL,
             `latest_msg` TEXT NULL,
             `updated_at` DATETIME NOT NULL,
+            `group_updated_at` DATETIME NULL,
             `created_at` DATETIME NOT NULL,
             UNIQUE KEY `uniq_order_refund` (`order_id`, `refund_key`),
             INDEX `idx_order_id` (`order_id`),
             INDEX `idx_updated_at` (`updated_at`),
+            INDEX `idx_group_sort` (`group_updated_at`, `order_id`, `refund_key`, `id`),
             INDEX `idx_status` (`status`),
             INDEX `idx_system_type` (`system_type`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
@@ -72,6 +79,13 @@ class RefundRepository
         $this->pdo->exec($sqlLogs);
 
         $this->migrateSchemaIfNeeded();
+
+        $logsDir = dirname($markerFile);
+        if (!is_dir($logsDir)) {
+            @mkdir($logsDir, 0777, true);
+        }
+        @file_put_contents($markerFile, date('Y-m-d H:i:s'));
+        @chmod($markerFile, 0666);
     }
 
     /**
@@ -81,6 +95,7 @@ class RefundRepository
     {
         $hasOrdersKey = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'refund_key'")->fetch();
         $hasOrdersAmount = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'amount'")->fetch();
+        $hasGroupUpdated = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'group_updated_at'")->fetch();
         $hasLogsKey   = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_logs LIKE 'refund_key'")->fetch();
 
         if (!$hasLogsKey) {
@@ -97,6 +112,10 @@ class RefundRepository
         if (!$hasOrdersAmount) {
             $this->pdo->exec("ALTER TABLE refund_orders ADD COLUMN `amount` DECIMAL(12,2) NULL AFTER `system_type`");
             $needsRebuild = true;
+        }
+
+        if (!$hasGroupUpdated) {
+            $this->pdo->exec("ALTER TABLE refund_orders ADD COLUMN `group_updated_at` DATETIME NULL AFTER `updated_at`, ADD INDEX `idx_group_sort` (`group_updated_at`, `order_id`, `refund_key`, `id`)");
         }
 
         if ($needsRebuild) {
@@ -120,8 +139,26 @@ class RefundRepository
             ")->fetchColumn();
             if ($needsFixFop || $needsMergeDupFop) {
                 $this->rebuildOrdersFromLogs();
+            } elseif (!$hasGroupUpdated) {
+                $this->syncGroupUpdatedAt();
             }
         }
+    }
+
+    /**
+     * Заповнює group_updated_at для швидкого сортування груп без підзапитів.
+     */
+    private function syncGroupUpdatedAt(): void
+    {
+        $this->pdo->exec("
+            UPDATE refund_orders r
+            INNER JOIN (
+                SELECT `order_id`, MAX(`updated_at`) AS `max_updated`
+                FROM refund_orders
+                GROUP BY `order_id`
+            ) m ON m.`order_id` = r.`order_id`
+            SET r.`group_updated_at` = m.`max_updated`
+        ");
     }
 
     /**
@@ -163,8 +200,10 @@ class RefundRepository
             }
 
             $updateLog->execute([$refundKey, $log['id']]);
-            $this->upsertOrderSummary($oid, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $msg, $date);
+            $this->upsertOrderSummary($oid, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $msg, $date, false);
         }
+
+        $this->syncGroupUpdatedAt();
     }
 
     /**
@@ -259,7 +298,8 @@ class RefundRepository
         ?string $detectedType,
         ?float $detectedAmount,
         string $cleanMessage,
-        string $date
+        string $date,
+        bool $updateGroupTime = true
     ): void {
         $existing = $this->pdo->prepare("SELECT * FROM refund_orders WHERE `order_id` = ? AND `refund_key` = ? LIMIT 1");
         $existing->execute([$orderId, $refundKey]);
@@ -269,8 +309,8 @@ class RefundRepository
 
         if (!$row) {
             $stmtInsert = $this->pdo->prepare("INSERT INTO refund_orders 
-                (`order_id`, `refund_key`, `status`, `payment_system`, `system_type`, `amount`, `latest_msg`, `created_at`, `updated_at`) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                (`order_id`, `refund_key`, `status`, `payment_system`, `system_type`, `amount`, `latest_msg`, `created_at`, `updated_at`, `group_updated_at`) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             $stmtInsert->execute([
                 $orderId,
                 $refundKey,
@@ -279,6 +319,7 @@ class RefundRepository
                 $detectedType,
                 $detectedAmount,
                 $cleanMessage,
+                $date,
                 $date,
                 $date
             ]);
@@ -324,6 +365,11 @@ class RefundRepository
                 $date,
                 $row['id']
             ]);
+        }
+
+        if ($updateGroupTime) {
+            $stmtGrp = $this->pdo->prepare("UPDATE refund_orders SET `group_updated_at` = GREATEST(COALESCE(`group_updated_at`, ?), ?) WHERE `order_id` = ?");
+            $stmtGrp->execute([$date, $date, $orderId]);
         }
     }
 
@@ -439,9 +485,9 @@ class RefundRepository
         }
         $offset = ($page - 1) * $perPage;
 
-        // 2. Отримуємо дані поточної сторінки (групуємо записи одного order_id поруч, за найсвіжішим оновленням замовлення)
+        // 2. Отримуємо дані поточної сторінки (індексне сортування за group_updated_at без підзапитів)
         $dataSql = "SELECT r.* FROM refund_orders r {$whereClause} 
-                    ORDER BY (SELECT MAX(r2.updated_at) FROM refund_orders r2 WHERE r2.order_id = r.order_id) DESC, r.order_id DESC, r.refund_key ASC, r.id DESC 
+                    ORDER BY r.group_updated_at DESC, r.order_id DESC, r.refund_key ASC, r.id DESC 
                     LIMIT {$offset}, {$perPage}";
         $stmtData = $this->pdo->prepare($dataSql);
         $stmtData->execute($params);
