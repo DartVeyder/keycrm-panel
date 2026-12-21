@@ -972,6 +972,9 @@
                                                 <button type="button" class="btn btn-sm btn-outline-success py-0 px-2 ms-1" style="font-size: 0.8rem;" title="Перевірити статус у виписці ПриватБанку" onclick='checkPrivatRefundStatus(${JSON.stringify(item.order_id)}, ${JSON.stringify(item.system || "")}, ${JSON.stringify(item.refund_key || "DEFAULT")}, ${item.amount !== null && item.amount !== undefined ? Number(item.amount) : "null"}, this)'>
                                                     <i class="fas fa-search-dollar"></i>
                                                 </button>
+                                                <a href="privat_receipt.php?order_id=${encodeURIComponent(item.order_id)}&fop=${encodeURIComponent(item.system || '')}&refund_key=${encodeURIComponent(item.refund_key || 'DEFAULT')}&amount=${item.amount !== null && item.amount !== undefined ? Number(item.amount) : ''}" target="_blank" class="btn btn-sm btn-outline-dark py-0 px-2 ms-1" style="font-size: 0.8rem;" title="Квитанція ПриватБанку (друк / PDF)">
+                                                    <i class="fas fa-receipt"></i>
+                                                </a>
                                             ` : ''}
                                         </td>
                                     </tr>
