@@ -153,11 +153,13 @@ class PrivatBankPayment
         ?float $amount = null,
         ?string $ref = null,
         ?string $docNumber = null,
-        int $daysBack = 14
+        int $daysBack = 14,
+        ?int &$scannedCount = null
     ): ?array {
         $endDate = date('d-m-Y');
         $startDate = date('d-m-Y', strtotime("-{$daysBack} days"));
         $transactions = $this->getTransactions($iban, $startDate, $endDate);
+        $scannedCount = count($transactions);
 
         if (empty($transactions)) {
             return null;
@@ -181,7 +183,8 @@ class PrivatBankPayment
             $trRef = trim((string)($tr['REF'] ?? ''));
             $trDoc = trim((string)($tr['NUM_DOC'] ?? ''));
             $trOsnd = (string)($tr['OSND'] ?? '');
-            $trSum = isset($tr['SUM']) ? (float)$tr['SUM'] : (isset($tr['SUM_E']) ? (float)$tr['SUM_E'] : 0.0);
+            $trSumRaw = isset($tr['SUM']) ? (float)$tr['SUM'] : (isset($tr['SUM_E']) ? (float)$tr['SUM_E'] : 0.0);
+            $trSum = abs($trSumRaw);
 
             if ($refClean !== '' && $trRef !== '' && strcasecmp($trRef, $refClean) === 0) {
                 return $tr;
@@ -191,7 +194,7 @@ class PrivatBankPayment
                 return $tr;
             }
 
-            if ($orderIdStr !== '' && preg_match('/\b' . preg_quote($orderIdStr, '/') . '\b/', $trOsnd)) {
+            if ($orderIdStr !== '' && preg_match('/(?<!\d)' . preg_quote($orderIdStr, '/') . '(?!\d)/u', $trOsnd)) {
                 if ($amount === null || $amount <= 0 || abs($trSum - $amount) < 0.05) {
                     return $tr;
                 }

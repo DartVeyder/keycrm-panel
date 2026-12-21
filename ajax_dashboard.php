@@ -156,15 +156,30 @@ if ($action === 'check_privat_status') {
     $docNum = 'AC' . $orderId . ($fopNum === 2 ? '2' : '');
 
     try {
+        $repo = new RefundRepository();
+        // Пробуємо знайти відомий Ref у логах для точнішого пошуку
+        $knownRef = null;
+        $hist = $repo->getPaginatedHistory(1, 5, ['search' => $orderId]);
+        foreach ($hist['history'] ?? [] as $hRow) {
+            if ((string)$hRow['order_id'] === (string)$orderId) {
+                foreach ($hRow['messages'] ?? [] as $mRow) {
+                    if (preg_match('/Ref:\s*([A-Za-z0-9]+)/i', $mRow['text'] ?? '', $rm)) {
+                        $knownRef = $rm[1];
+                        break 2;
+                    }
+                }
+            }
+        }
+
         $pbApi = new PrivatBankPayment($cfg['token']);
-        $tr = $pbApi->findRefundTransaction($cfg['my_iban'], $orderId, $amount, null, $docNum, 14);
+        $scannedCount = 0;
+        $tr = $pbApi->findRefundTransaction($cfg['my_iban'], $orderId, $amount, $knownRef, $docNum, 14, $scannedCount);
 
         if ($tr) {
             $pbRef = trim((string)($tr['REF'] ?? 'N/A'));
             $pbDate = trim((string)($tr['DATE_TIME_DAT_OD_TIM_P'] ?? date('d.m.Y H:i')));
             $pbSum = $tr['SUM'] ?? $tr['SUM_E'] ?? $amount;
 
-            $repo = new RefundRepository();
             $fopTag = ($fopNum === 2) ? 'ФОП 2' : 'ФОП 1';
             $repo->log($orderId, "SUCCESS [{$fopTag}]: Підтверджено у виписці ПриватБанку. Ref: {$pbRef}, сума: {$pbSum}, дата: {$pbDate} | ФОП: {$matchedName}");
 
@@ -207,7 +222,8 @@ if ($action === 'check_privat_status') {
             echo json_encode([
                 'success' => true,
                 'found' => false,
-                'message' => 'Платіж не знайдено у виписці ПриватБанку за останні 14 днів (можливо, ще не проведений або не був створений).'
+                'scanned_count' => $scannedCount,
+                'message' => "У виписці за останні 14 днів перевірено {$scannedCount} операцій — платіж не знайдено (можливо, ще очікує підпису/проведення в Приват24 або не був створений)."
             ], JSON_UNESCAPED_UNICODE);
         }
     } catch (Throwable $e) {
