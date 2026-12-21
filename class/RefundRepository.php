@@ -101,6 +101,18 @@ class RefundRepository
 
         if ($needsRebuild) {
             $this->rebuildOrdersFromLogs();
+        } else {
+            // Самолікування: якщо раніше загальна назва ('LiqPay' тощо) перезаписала конкретний ФОП — перебудуємо з логів
+            $needsFixFop = (bool)$this->pdo->query("
+                SELECT 1 FROM refund_orders ro
+                INNER JOIN refund_logs rl ON rl.order_id = ro.order_id AND rl.refund_key = ro.refund_key
+                WHERE ro.payment_system IN ('LiqPay', 'ПриватБанк', 'Monobank', 'Оплата частинами (Приват)')
+                  AND rl.message LIKE '%ФОП:%'
+                LIMIT 1
+            ")->fetchColumn();
+            if ($needsFixFop) {
+                $this->rebuildOrdersFromLogs();
+            }
         }
     }
 
@@ -185,7 +197,7 @@ class RefundRepository
                 return (string)$existingKey;
             }
 
-            if (preg_match('/\b(ФОП\s*\d+)\b/ui', $message, $m)) {
+            if (preg_match('/\[(ФОП\s*\d+)\]/ui', $message, $m)) {
                 return mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
             }
 
@@ -208,7 +220,7 @@ class RefundRepository
             if (isset($systemToKey[$orderId][$detectedSystem])) {
                 return $systemToKey[$orderId][$detectedSystem];
             }
-            if (preg_match('/\b(ФОП\s*\d+)\b/ui', $message, $m)) {
+            if (preg_match('/\[(ФОП\s*\d+)\]/ui', $message, $m)) {
                 return mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
             }
             return mb_substr($detectedSystem, 0, 128);
@@ -261,8 +273,19 @@ class RefundRepository
                 $finalStatus = $status;
             }
 
-            $finalSystem = $detectedSystem ?: $row['payment_system'];
-            $finalType = $detectedType ?: $row['system_type'];
+            $genericSystems = ['LiqPay', 'ПриватБанк', 'Monobank', 'Оплата частинами (Приват)'];
+            $existingSystem = $row['payment_system'];
+            $isExistingSpecific = !empty($existingSystem) && !in_array($existingSystem, $genericSystems, true);
+            $isDetectedGeneric = !empty($detectedSystem) && in_array($detectedSystem, $genericSystems, true);
+
+            // Не перезаписуємо конкретну назву ФОП (напр. "Liqpay ФОП Луцик Н") загальною ("LiqPay")
+            if ($isExistingSpecific && ($detectedSystem === null || $isDetectedGeneric)) {
+                $finalSystem = $existingSystem;
+            } else {
+                $finalSystem = $detectedSystem ?: $existingSystem;
+            }
+
+            $finalType = ($detectedType && $detectedType !== 'unknown') ? $detectedType : $row['system_type'];
             $finalAmount = $detectedAmount !== null ? $detectedAmount : $row['amount'];
 
             $stmtUpdate = $this->pdo->prepare("UPDATE refund_orders SET 

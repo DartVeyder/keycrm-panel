@@ -416,13 +416,14 @@
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
-                                    <th style="width: 160px;">Останнє оновлення</th>
-                                    <th style="width: 165px;">Замовлення</th>
-                                    <th style="width: 220px;">Система</th>
-                                    <th style="width: 105px;">Сума</th>
-                                    <th style="width: 110px;">Статус</th>
+                                    <th style="width: 155px;">Останнє оновлення</th>
+                                    <th style="width: 135px;">Замовлення</th>
+                                    <th style="width: 165px;">Система</th>
+                                    <th style="width: 210px;">ФОП</th>
+                                    <th style="width: 100px;">Сума</th>
+                                    <th style="width: 105px;">Статус</th>
                                     <th>Повідомлення</th>
-                                    <th style="width: 180px;" class="text-end">Дії</th>
+                                    <th style="width: 150px;" class="text-end">Дії</th>
                                 </tr>
                             </thead>
                             <tbody id="refundsTableBody">
@@ -770,7 +771,7 @@
         async function loadRefundHistory(page = 1) {
             currentRefundPage = page;
             const tbody = document.getElementById('refundsTableBody');
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">Завантаження з бази даних...</div></td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">Завантаження з бази даних...</div></td></tr>';
             
             const search = document.getElementById('refundSearchInput')?.value || '';
             const status = document.getElementById('refundStatusFilter')?.value || '';
@@ -819,7 +820,7 @@
                     }
                     tbody.innerHTML = '';
                     if (!data.history || data.history.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
+                        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
                     } else {
                         // Групуємо записи за order_id (зберігаючи порядок появи)
                         const orderGroups = [];
@@ -837,17 +838,24 @@
                             let sysLower = (item.system || '').toLowerCase();
                             let sType = item.system_type || 'unknown';
                             if (sType === 'liqpay' || sysLower.includes('liqpay')) {
-                                return `<span class="badge bg-light text-dark border"><i class="fas fa-credit-card text-success"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-credit-card text-success me-1"></i>LiqPay</span>`;
                             } else if (sType === 'privat_payparts' || sType === 'payparts' || sysLower.includes('частинами') || sysLower.includes('payparts')) {
-                                return `<span class="badge bg-light text-dark border"><i class="fas fa-hand-holding-usd text-success"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-hand-holding-usd text-success me-1"></i>Оплата частинами</span>`;
                             } else if (sType === 'privatbank' || sysLower.includes('приват')) {
-                                return `<span class="badge bg-light text-dark border"><i class="fas fa-university text-success"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-university text-success me-1"></i>ПриватБанк</span>`;
                             } else if (sType === 'monobank' || sysLower.includes('моно') || sysLower.includes('monobank')) {
-                                return `<span class="badge bg-light text-dark border"><i class="fas fa-university text-dark"></i> ${item.system}</span>`;
-                            } else if (sysLower.includes('фоп')) {
-                                return `<span class="badge bg-light text-dark border"><i class="fas fa-briefcase text-primary"></i> ${item.system}</span>`;
+                                return `<span class="badge bg-light text-dark border"><i class="fas fa-university text-dark me-1"></i>Monobank</span>`;
                             }
-                            return `<span class="badge bg-light text-dark border"><i class="fas fa-question-circle text-muted"></i> ${item.system}</span>`;
+                            return `<span class="badge bg-light text-muted border"><i class="fas fa-question-circle me-1"></i>Невідомо</span>`;
+                        };
+
+                        const buildFopCell = (item) => {
+                            const sys = (item.system || '').trim();
+                            const generic = ['Невідомо', 'LiqPay', 'ПриватБанк', 'Monobank', 'Оплата частинами (Приват)'];
+                            if (!sys || generic.includes(sys)) {
+                                return '<span class="text-muted small">—</span>';
+                            }
+                            return `<span class="small fw-medium text-dark"><i class="fas fa-briefcase text-primary me-1"></i>${sys}</span>`;
                         };
 
                         const buildStatusBadge = (status) => {
@@ -921,6 +929,7 @@
                                         <td class="text-nowrap small text-muted">${item.date}</td>
                                         <td ${orderCellStyle}>${orderCellHtml}</td>
                                         <td><div class="d-flex align-items-center flex-wrap gap-1">${fopTag}${systemBadge}</div></td>
+                                        <td>${buildFopCell(item)}</td>
                                         <td>${amountText}</td>
                                         <td>${statusBadge}</td>
                                         <td class="text-break small">${cleanLatestMsg}</td>
@@ -941,7 +950,7 @@
                                         </td>
                                     </tr>
                                     <tr class="collapse" id="${detailsId}">
-                                        <td colspan="7" class="bg-light p-3 border-bottom">
+                                        <td colspan="8" class="bg-light p-3 border-bottom">
                                             <div class="mb-2"><strong>Усі логи по замовленню #${item.order_id}${item.refund_key && item.refund_key !== 'DEFAULT' ? ' (' + item.refund_key + ')' : ''} (${(item.messages || []).length} записів):</strong></div>
                                             ${detailsHtml || '<div class="text-muted small">Немає додаткових деталей</div>'}
                                         </td>
@@ -955,7 +964,7 @@
                     showToast('Помилка: ' + (data.message || 'Не вдалося завантажити історію'), 'danger');
                 }
             } catch (err) {
-                tbody.innerHTML = '<tr><td colspan="7" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
                 showToast('Помилка завантаження історії повернень', 'danger');
             }
         }
