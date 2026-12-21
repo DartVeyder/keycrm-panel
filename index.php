@@ -842,55 +842,21 @@
                             return `<span class="badge bg-secondary">${status}</span>`;
                         };
 
-                        orderGroups.forEach(group => {
+                        orderGroups.forEach((group, groupIdx) => {
                             const isMulti = group.items.length > 1;
+                            const totalAmount = group.items.reduce((acc, it) => acc + (it.amount ? Number(it.amount) : 0), 0);
 
-                            if (isMulti) {
-                                const totalAmount = group.items.reduce((acc, it) => acc + (it.amount ? Number(it.amount) : 0), 0);
-                                const successCnt = group.items.filter(it => it.status === 'SUCCESS').length;
-                                const errorCnt = group.items.filter(it => it.status === 'ERROR').length;
-                                const otherCnt = group.items.length - successCnt - errorCnt;
-
-                                let summaryBadges = '';
-                                if (successCnt > 0) summaryBadges += `<span class="badge bg-success me-1">${successCnt} успішно</span>`;
-                                if (errorCnt > 0) summaryBadges += `<span class="badge bg-danger me-1">${errorCnt} помилка</span>`;
-                                if (otherCnt > 0) summaryBadges += `<span class="badge bg-secondary me-1">${otherCnt} інше</span>`;
-
-                                const groupOrderLink = group.order_id !== 'UNKNOWN' && group.order_id !== 'SYSTEM'
-                                    ? `<a href="https://twice1.keycrm.app/app/orders/view/${group.order_id}" target="_blank" class="text-decoration-none fw-bold">#${group.order_id} <i class="fas fa-external-link-alt small"></i></a>`
-                                    : `<strong>#${group.order_id}</strong>`;
-
-                                const latestDate = group.items[0]?.date || '';
-                                const totalHtml = totalAmount > 0
-                                    ? `<span class="fw-bold text-dark">${totalAmount.toLocaleString('uk-UA')} грн</span>`
-                                    : '<span class="text-muted">—</span>';
-
-                                tbody.innerHTML += `
-                                    <tr class="table-light border-top border-2">
-                                        <td class="text-nowrap small text-muted">${latestDate}</td>
-                                        <td>
-                                            ${groupOrderLink}
-                                            <span class="badge bg-primary bg-opacity-10 text-primary border border-primary-subtle ms-1">${group.items.length} повернення</span>
-                                        </td>
-                                        <td class="small text-muted">Зведено по замовленню</td>
-                                        <td>${totalHtml}</td>
-                                        <td colspan="2">${summaryBadges}</td>
-                                        <td class="text-end">
-                                            ${group.order_id !== 'UNKNOWN' && group.order_id !== 'SYSTEM' ? `
-                                                <a href="manual_refund.php?order_id=${group.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" title="Запустити вручну" style="font-size: 0.8rem;">
-                                                    <i class="fas fa-redo"></i>
-                                                </a>
-                                            ` : ''}
-                                        </td>
-                                    </tr>
-                                `;
-                            }
-
-                            group.items.forEach(item => {
+                            group.items.forEach((item, idx) => {
+                                const isFirstInGroup = idx === 0;
+                                const isLastInGroup = idx === group.items.length - 1;
                                 const statusBadge = buildStatusBadge(item.status);
                                 const systemBadge = buildSystemBadge(item);
                                 const sysLower = (item.system || '').toLowerCase();
                                 const sType = item.system_type || 'unknown';
+
+                                // Прибираємо зайві дублікати префіксів типу "SUCCESS [ФОП 1]: "
+                                const cleanLatestMsg = (item.latest_msg || '')
+                                    .replace(/^(?:SUCCESS|ERROR|WARNING|INFO)\s*(?:\[ФОП\s*\d+\])?:?\s*/i, '');
 
                                 // Generate detailed logs HTML
                                 let detailsHtml = (item.messages || []).map(msg => {
@@ -903,35 +869,50 @@
                                 }).join('');
 
                                 const detailsId = 'details_' + (item.id ? item.id : (item.order_id + '_' + (item.refund_key || 'DEFAULT')).toString().replace(/[^a-zA-Z0-9_\-]/g, '_'));
-                                const fopBadge = (item.refund_key && item.refund_key !== 'DEFAULT')
-                                    ? `<span class="badge bg-light text-secondary border ms-1" style="font-size: 0.72rem;">${item.refund_key}</span>`
+                                const fopTag = (item.refund_key && item.refund_key !== 'DEFAULT')
+                                    ? `<span class="badge bg-secondary bg-opacity-10 text-secondary border me-1" style="font-size: 0.72rem;">${item.refund_key}</span>`
                                     : '';
 
-                                const orderCell = isMulti
-                                    ? `<span class="text-muted ps-3">↳</span> ${fopBadge || '<span class="badge bg-light text-secondary border">Повернення</span>'}`
-                                    : `<strong>${item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM'
-                                        ? `<a href="https://twice1.keycrm.app/app/orders/view/${item.order_id}" target="_blank" class="text-decoration-none">#${item.order_id} <i class="fas fa-external-link-alt small"></i></a>${fopBadge}`
-                                        : `#${item.order_id}${fopBadge}`}</strong>`;
+                                let orderCellHtml = '';
+                                if (isFirstInGroup) {
+                                    const linkHtml = item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM'
+                                        ? `<a href="https://twice1.keycrm.app/app/orders/view/${item.order_id}" target="_blank" class="text-decoration-none fw-bold">#${item.order_id} <i class="fas fa-external-link-alt small"></i></a>`
+                                        : `<strong>#${item.order_id}</strong>`;
+                                    const totalSub = (isMulti && totalAmount > 0)
+                                        ? `<div class="text-muted mt-1" style="font-size: 0.75rem;">Разом: <strong>${totalAmount.toLocaleString('uk-UA')} грн</strong></div>`
+                                        : '';
+                                    orderCellHtml = `${linkHtml}${totalSub}`;
+                                }
 
                                 const amountText = (item.amount !== null && item.amount !== undefined && item.amount > 0)
                                     ? `<span class="fw-semibold text-nowrap">${Number(item.amount).toLocaleString('uk-UA')} грн</span>`
                                     : '<span class="text-muted">—</span>';
 
-                                const rowClass = isMulti ? 'style="border-left: 3px solid #0d6efd; background-color: #fcfdff;"' : '';
+                                const rowStyles = [];
+                                if (isMulti) {
+                                    rowStyles.push('border-left: 3px solid #0d6efd');
+                                }
+                                if (isFirstInGroup && groupIdx > 0) {
+                                    rowStyles.push('border-top: 2px solid #dee2e6');
+                                } else if (!isFirstInGroup) {
+                                    rowStyles.push('border-top: 1px dashed #e9ecef');
+                                }
+
+                                const orderCellStyle = !isFirstInGroup ? 'style="border-top-color: transparent;"' : '';
 
                                 tbody.innerHTML += `
-                                    <tr ${rowClass}>
+                                    <tr style="${rowStyles.join('; ')}">
                                         <td class="text-nowrap small text-muted">${item.date}</td>
-                                        <td>${orderCell}</td>
-                                        <td>${systemBadge}</td>
+                                        <td ${orderCellStyle}>${orderCellHtml}</td>
+                                        <td><div class="d-flex align-items-center flex-wrap gap-1">${fopTag}${systemBadge}</div></td>
                                         <td>${amountText}</td>
                                         <td>${statusBadge}</td>
-                                        <td class="text-break small">${item.latest_msg}</td>
+                                        <td class="text-break small">${cleanLatestMsg}</td>
                                         <td class="text-nowrap text-end">
                                             <button class="btn btn-sm btn-outline-secondary py-0 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#${detailsId}" title="Показати всю історію" style="font-size: 0.8rem;">
                                                 <i class="fas fa-list"></i> Деталі
                                             </button>
-                                            ${!isMulti && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
+                                            ${isFirstInGroup && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
                                                 <a href="manual_refund.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" title="Запустити вручну" style="font-size: 0.8rem;">
                                                     <i class="fas fa-redo"></i>
                                                 </a>
