@@ -154,7 +154,7 @@ foreach ($ordersList as $order) {
     $isPending2 = strpos($comment2, 'Запит відправлено LiqPay, статус:') !== false && strpos($comment2, 'success') === false && strpos($comment2, 'reversed') === false && strpos($comment2, 'ПОМИЛКА') === false;
 
     $isPrivatCheckNeeded = function (string $comment, ?string $ibanKey) use ($config): bool {
-        if ($comment === '' || strpos($comment, '[ПриватБанк: проведено') !== false) {
+        if ($comment === '' || strpos($comment, '[ПриватБанк: проведено') !== false || strpos($comment, 'Успішно проведено у ПриватБанку') !== false) {
             return false;
         }
         $looksPrivatComment = (
@@ -205,7 +205,8 @@ foreach ($ordersList as $order) {
             if ($tr) {
                 $pbRef = trim((string)($tr['REF'] ?? 'N/A'));
                 $pbDate = trim((string)($tr['DATE_TIME_DAT_OD_TIM_P'] ?? date('d.m.Y H:i')));
-                $note = "[ПриватБанк: проведено у виписці, REF: {$pbRef}, дата: {$pbDate}]";
+                $checkedAt = date('d.m.Y H:i');
+                $note = "[Перевірено кроном {$checkedAt}: Успішно проведено у ПриватБанку, REF: {$pbRef}, дата операції: {$pbDate}]";
                 $newComment = trim($pbFields['comment'] . ' ' . $note);
 
                 $updateFields = [
@@ -356,7 +357,8 @@ foreach ($ordersList as $order) {
                 }
 
                 $checkLink = "https://pb.ua/check";
-                $commentText = "Платіж уже успішно проведено (перевірено cron_check). Ref: {$paymentId}. [{$receiptNote}]. Перевірка квитанції: {$checkLink}";
+                $checkedAt = date('d.m.Y H:i');
+                $commentText = "Платіж уже успішно проведено (перевірено кроном {$checkedAt}). Ref: {$paymentId}. [{$receiptNote}]. Перевірка квитанції: {$checkLink}";
                 $keyCrm->updateOrder($orderId, [
                     'custom_fields' => [
                         ["uuid" => $fields['commentField'], "value" => $commentText]

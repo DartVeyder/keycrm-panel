@@ -176,8 +176,9 @@ if ($action === 'check_privat_status') {
                     $cFields = array_map(fn($v) => is_array($v) ? reset($v) : $v, array_column($crmOrder['custom_fields'] ?? [], 'value', 'uuid'));
                     $commentField = ($fopNum === 2) ? 'OR_1080' : 'OR_1046';
                     $existingComment = (string)($cFields[$commentField] ?? '');
-                    if (strpos($existingComment, '[ПриватБанк: проведено') === false) {
-                        $note = "[ПриватБанк: проведено у виписці, REF: {$pbRef}, дата: {$pbDate}]";
+                    if (strpos($existingComment, '[ПриватБанк: проведено') === false && strpos($existingComment, 'Успішно проведено у ПриватБанку') === false) {
+                        $checkedAt = date('d.m.Y H:i');
+                        $note = "[Перевірено вручну {$checkedAt}: Успішно проведено у ПриватБанку, REF: {$pbRef}, дата операції: {$pbDate}]";
                         $updateFields = [
                             ['uuid' => $commentField, 'value' => trim($existingComment . ' ' . $note)]
                         ];
