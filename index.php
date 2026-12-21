@@ -858,12 +858,33 @@
                             return `<span class="small fw-medium text-dark"><i class="fas fa-briefcase text-primary me-1"></i>${sys}</span>`;
                         };
 
-                        const buildStatusBadge = (status) => {
-                            if (status === 'SUCCESS') return '<span class="badge bg-success">Успішно</span>';
-                            if (status === 'ERROR') return '<span class="badge bg-danger">Помилка</span>';
-                            if (status === 'INFO') return '<span class="badge bg-info text-dark">Інфо</span>';
-                            if (status === 'WARNING') return '<span class="badge bg-warning text-dark">Увага</span>';
-                            return `<span class="badge bg-secondary">${status}</span>`;
+                        const buildStatusBadge = (item) => {
+                            const status = item.status || 'INFO';
+                            const msg = (item.latest_msg || '').toLowerCase();
+                            const sType = item.system_type || 'unknown';
+
+                            let mainBadge = `<span class="badge bg-secondary">${status}</span>`;
+                            if (status === 'SUCCESS') mainBadge = '<span class="badge bg-success">Успішно</span>';
+                            else if (status === 'ERROR') mainBadge = '<span class="badge bg-danger">Помилка</span>';
+                            else if (status === 'INFO') mainBadge = '<span class="badge bg-info text-dark">Інфо</span>';
+                            else if (status === 'WARNING') mainBadge = '<span class="badge bg-warning text-dark">Увага</span>';
+
+                            let subBadge = '';
+                            if (sType === 'privatbank') {
+                                if (msg.includes('підтверджено у виписці') || msg.includes('проведено у виписці')) {
+                                    subBadge = '<div class="mt-1"><span class="badge bg-success bg-opacity-10 text-success border border-success-subtle" style="font-size: 0.7rem;">✓ Проведено в банку</span></div>';
+                                } else if (status === 'SUCCESS' && (msg.includes('успішно створено') || msg.includes('запит відправлено'))) {
+                                    subBadge = '<div class="mt-1"><span class="badge bg-warning bg-opacity-10 text-dark border border-warning-subtle" style="font-size: 0.7rem;">⏳ Створено (не перевірено)</span></div>';
+                                }
+                            } else if (sType === 'liqpay') {
+                                if (status === 'SUCCESS' && (msg.includes('успішне') || msg.includes('reversed') || msg.includes('вже успішно проведено'))) {
+                                    subBadge = '<div class="mt-1"><span class="badge bg-success bg-opacity-10 text-success border border-success-subtle" style="font-size: 0.7rem;">✓ Кошти повернено</span></div>';
+                                } else if (msg.includes('wait_accept') || msg.includes('processing')) {
+                                    subBadge = '<div class="mt-1"><span class="badge bg-warning bg-opacity-10 text-dark border border-warning-subtle" style="font-size: 0.7rem;">⏳ В обробці LiqPay</span></div>';
+                                }
+                            }
+
+                            return mainBadge + subBadge;
                         };
 
                         orderGroups.forEach((group, groupIdx) => {
@@ -873,7 +894,7 @@
                             group.items.forEach((item, idx) => {
                                 const isFirstInGroup = idx === 0;
                                 const isLastInGroup = idx === group.items.length - 1;
-                                const statusBadge = buildStatusBadge(item.status);
+                                const statusBadge = buildStatusBadge(item);
                                 const systemBadge = buildSystemBadge(item);
                                 const sysLower = (item.system || '').toLowerCase();
                                 const sType = item.system_type || 'unknown';
@@ -893,7 +914,7 @@
                                 }).join('');
 
                                 const detailsId = 'details_' + (item.id ? item.id : (item.order_id + '_' + (item.refund_key || 'DEFAULT')).toString().replace(/[^a-zA-Z0-9_\-]/g, '_'));
-                                const fopTag = (item.refund_key && item.refund_key !== 'DEFAULT')
+                                const fopTag = (item.refund_key && /^ФОП\s*\d+$/i.test(item.refund_key))
                                     ? `<span class="badge bg-secondary bg-opacity-10 text-secondary border me-1" style="font-size: 0.72rem;">${item.refund_key}</span>`
                                     : '';
 

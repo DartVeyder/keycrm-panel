@@ -102,7 +102,8 @@ class RefundRepository
         if ($needsRebuild) {
             $this->rebuildOrdersFromLogs();
         } else {
-            // Самолікування: якщо раніше загальна назва ('LiqPay' тощо) перезаписала конкретний ФОП — перебудуємо з логів
+            // Самолікування: якщо раніше загальна назва ('LiqPay' тощо) перезаписала конкретний ФОП,
+            // або для одного (order_id, payment_system) створилися два рядки (напр. 'ФОП 2' і назва ФОП) — перебудуємо з логів
             $needsFixFop = (bool)$this->pdo->query("
                 SELECT 1 FROM refund_orders ro
                 INNER JOIN refund_logs rl ON rl.order_id = ro.order_id AND rl.refund_key = ro.refund_key
@@ -110,7 +111,14 @@ class RefundRepository
                   AND rl.message LIKE '%ФОП:%'
                 LIMIT 1
             ")->fetchColumn();
-            if ($needsFixFop) {
+            $needsMergeDupFop = (bool)$this->pdo->query("
+                SELECT 1 FROM refund_orders
+                WHERE payment_system IS NOT NULL AND payment_system != ''
+                GROUP BY order_id, payment_system
+                HAVING COUNT(*) > 1
+                LIMIT 1
+            ")->fetchColumn();
+            if ($needsFixFop || $needsMergeDupFop) {
                 $this->rebuildOrdersFromLogs();
             }
         }
@@ -128,6 +136,17 @@ class RefundRepository
 
         $updateLog = $this->pdo->prepare("UPDATE refund_logs SET `refund_key` = ? WHERE `id` = ?");
         $systemToKey = [];
+
+        // Попередній прохід: зв'язуємо (order_id, payment_system) -> [ФОП 1/2], щоб старі ERROR до INFO теж потрапили у свій слот
+        foreach ($logs as $log) {
+            if (preg_match('/\[(ФОП\s*\d+)\]/ui', $log['message'], $m)) {
+                $fopSlot = mb_strtoupper(preg_replace('/\s+/', ' ', trim($m[1])));
+                list($sys) = $this->detectSystem($log['message']);
+                if ($sys !== null && !isset($systemToKey[$log['order_id']][$sys])) {
+                    $systemToKey[$log['order_id']][$sys] = $fopSlot;
+                }
+            }
+        }
 
         foreach ($logs as $log) {
             $oid = $log['order_id'];
