@@ -669,6 +669,9 @@ try {
                     } elseif (preg_match('/^[a-zA-Z0-9\-_]{16,36}$/', $buyerComment)) {
                         $monoInvoiceId = $buyerComment;
                         logMessage($orderId, "INFO: [{$fopLabel}] Знайдено invoiceId Monobank напряму у buyer_comment: {$monoInvoiceId}", $logFile);
+                    } elseif (preg_match('/\b([0-9]{6}[a-zA-Z0-9\-_]{10,30})\b/', $buyerComment, $m)) {
+                        $monoInvoiceId = $m[1];
+                        logMessage($orderId, "INFO: [{$fopLabel}] Знайдено invoiceId Monobank у buyer_comment за шаблоном дати: {$monoInvoiceId}", $logFile);
                     }
                 }
 
