@@ -581,6 +581,34 @@ try {
                     }
                 }
 
+                // Перевірка суми надходження в LiqPay перед поверненням
+                $checkStatusIds = array_values(array_unique(array_filter([$liqpayOrderId, $liqpayFallbackId])));
+                foreach ($checkStatusIds as $checkId) {
+                    try {
+                        $statusInfo = $api->status($checkId);
+                    } catch (Exception $statusEx) {
+                        logMessage($orderId, "WARNING: [{$fopLabel}] Не вдалося перевірити суму в LiqPay для {$checkId}: " . $statusEx->getMessage(), $logFile);
+                        break;
+                    }
+
+                    if (!empty($statusInfo) && (!isset($statusInfo['result']) || $statusInfo['result'] !== 'error') && isset($statusInfo['amount'])) {
+                        $paidAmount = (float)$statusInfo['amount'];
+                        $alreadyRefunded = (float)($statusInfo['refund_amount'] ?? 0);
+                        $availableAmount = round($paidAmount - $alreadyRefunded, 2);
+
+                        if ((float)$amount > $paidAmount + 0.001) {
+                            throw new Exception("Невірна сума повернення: запитано {$amount} грн, але сума надходження в LiqPay становить {$paidAmount} грн");
+                        }
+
+                        if ($alreadyRefunded > 0 && (float)$amount > $availableAmount + 0.001) {
+                            throw new Exception("Невірна сума повернення: запитано {$amount} грн, але доступний залишок оплати в LiqPay становить {$availableAmount} грн (сплачено {$paidAmount} грн, вже повернено {$alreadyRefunded} грн)");
+                        }
+
+                        $liqpayOrderId = $checkId;
+                        break;
+                    }
+                }
+
                 try {
                     $result = $api->refund($liqpayOrderId, $amount);
                 } catch (Exception $e) {

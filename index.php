@@ -389,6 +389,7 @@
                                 <option value="invalid_account">Невірний IBAN / рахунок</option>
                                 <option value="invalid_edrpou">Невірний ІПН / ЄДРПОУ</option>
                                 <option value="missing_fields">Не заповнені поля в KeyCRM</option>
+                                <option value="invalid_amount">Невірна сума</option>
                                 <option value="limit_exceeded">Ліміт суми / мало коштів</option>
                                 <option value="not_found">Платіж / інвойс не знайдено</option>
                                 <option value="token_auth">Токен / підпис / авторизація</option>
