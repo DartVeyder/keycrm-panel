@@ -4,6 +4,77 @@ require_once('config.php');
 require_once('class/KeyCrmV2.php');
 
 $orderId = $_GET['order_id'] ?? null;
+$isModal = !empty($_GET['modal']);
+
+if ($isModal && $orderId) {
+    header('Content-Type: text/html; charset=utf-8');
+    $keyCrm = new KeyCrmV2();
+    $order = $keyCrm->order($orderId);
+
+    if (!$order || !isset($order['id'])) {
+        echo "<div class='alert alert-danger mb-0'><i class='fas fa-exclamation-triangle me-2'></i>Помилка: Замовлення не знайдено в KeyCRM. Перевірте ID.</div>";
+        exit;
+    }
+
+    ob_start();
+    try {
+        require('refund.php');
+    } catch (Exception $e) {
+        echo "КРИТИЧНА ПОМИЛКА: " . $e->getMessage();
+    }
+
+    $output = trim(ob_get_clean());
+    $isError = (strpos($output, 'ERROR') !== false || strpos($output, 'Відсутнє або пусте') !== false || strpos($output, 'Помилка') !== false || strpos($output, 'КРИТИЧНА ПОМИЛКА') !== false || strpos($output, 'WARNING') !== false);
+    $isSuccess = (strpos($output, 'SUCCESS') !== false);
+
+    if ($isSuccess) {
+        $processedLogFile = __DIR__ . '/logs/cron_processed_orders.txt';
+        $failedLogFile = __DIR__ . '/logs/cron_failed_orders.json';
+
+        $refreshedOrder = $keyCrm->order($orderId);
+        $rcFields = array_map(fn($v) => is_array($v) ? reset($v) : $v, array_column($refreshedOrder['custom_fields'] ?? [], 'value', 'uuid'));
+        $rAmt1 = !empty($rcFields['OR_1038']) ? (float)str_replace([' ', ','], ['', '.'], $rcFields['OR_1038']) : 0;
+        $rAmt2 = !empty($rcFields['OR_1059']) ? (float)str_replace([' ', ','], ['', '.'], $rcFields['OR_1059']) : 0;
+        $rDone1 = ($rAmt1 <= 0) || (strpos($rcFields['OR_1046'] ?? '', 'Платіж №AC') !== false || strpos($rcFields['OR_1046'] ?? '', 'Повернення LiqPay') !== false || strpos($rcFields['OR_1046'] ?? '', 'Повернення Monobank') !== false || strpos($rcFields['OR_1046'] ?? '', 'Повернення Оплата частинами') !== false || strpos($rcFields['OR_1046'] ?? '', 'Повернення PayParts') !== false || strpos($rcFields['OR_1046'] ?? '', 'Запит відправлено') !== false);
+        $rDone2 = ($rAmt2 <= 0) || (strpos($rcFields['OR_1080'] ?? '', 'Платіж №AC') !== false || strpos($rcFields['OR_1080'] ?? '', 'Повернення LiqPay') !== false || strpos($rcFields['OR_1080'] ?? '', 'Повернення Monobank') !== false || strpos($rcFields['OR_1080'] ?? '', 'Повернення Оплата частинами') !== false || strpos($rcFields['OR_1080'] ?? '', 'Повернення PayParts') !== false || strpos($rcFields['OR_1080'] ?? '', 'Запит відправлено') !== false);
+
+        if ($rDone1 && $rDone2) {
+            @file_put_contents($processedLogFile, $orderId . "\n", FILE_APPEND);
+            @chmod($processedLogFile, 0666);
+        }
+        if (file_exists($failedLogFile)) {
+            $failedOrders = json_decode(file_get_contents($failedLogFile), true);
+            if (is_array($failedOrders) && isset($failedOrders[(string)$orderId])) {
+                unset($failedOrders[(string)$orderId]);
+                @file_put_contents($failedLogFile, json_encode($failedOrders, JSON_PRETTY_PRINT));
+                @chmod($failedLogFile, 0666);
+            }
+        }
+        echo '<div class="alert alert-success shadow-sm" style="border-left: 5px solid #198754;"><i class="fas fa-check-circle me-2"></i><strong>Успішно!</strong> Повернення пройшло вдало.</div>';
+    } elseif ($isError) {
+        echo '<div class="alert alert-danger shadow-sm" style="border-left: 5px solid #dc3545;"><i class="fas fa-times-circle me-2"></i><strong>Помилка!</strong> Не вдалося виконати повернення.</div>';
+    }
+    ?>
+    <div class="bg-dark text-light p-3 rounded font-monospace small mb-3" style="white-space: pre-wrap;">Замовлення знайдено.
+Ініціюємо процес транзакції...
+
+----------------------------------------
+<?= htmlspecialchars($output) ?>
+
+----------------------------------------
+Процес завершено.</div>
+    <?php if (strpos($output, 'LiqPay') !== false): ?>
+        <div class="text-center">
+            <a href="liqpay_receipt.php?order_id=<?= urlencode($orderId) ?>" target="_blank" class="btn btn-sm btn-success me-2">
+                <i class="fas fa-receipt me-1"></i> Відкрити / Надіслати квитанцію LiqPay
+            </a>
+            <a href="https://pb.ua/check" target="_blank" class="btn btn-sm btn-outline-secondary">
+                <i class="fas fa-external-link-alt me-1"></i> Перевірка pb.ua/check
+            </a>
+        </div>
+    <?php endif;
+    exit;
+}
 ?>
 <!DOCTYPE html>
 <html lang="uk">

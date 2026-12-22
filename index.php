@@ -611,6 +611,28 @@
         </div>
     </div>
 
+    <!-- Manual Refund Modal -->
+    <div class="modal fade" id="manualRefundModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="manualRefundModalTitle">Ручне повернення</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="manualRefundModalBody">
+                    <div class="text-center py-4 text-muted">
+                        <div class="spinner-border text-primary mb-2" role="status"></div>
+                        <div>Завантаження...</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <a id="manualRefundOpenTabLink" href="#" target="_blank" class="btn btn-outline-secondary btn-sm me-auto">Відкрити в окремій вкладці</a>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрити</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notifications -->
     <div class="toast-container">
         <div id="liveToast" class="toast align-items-center text-white bg-primary border-0" role="alert" aria-live="assertive" aria-atomic="true">
@@ -966,9 +988,9 @@
                                                 <i class="fas fa-list"></i> Деталі
                                             </button>
                                             ${(isFirstInGroup || item.status === 'ERROR') && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
-                                                <a href="manual_refund.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" title="Запустити вручну" style="font-size: 0.8rem;">
+                                                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" title="Запустити вручну" style="font-size: 0.8rem;" onclick='openManualRefundModal(${JSON.stringify(String(item.order_id))})'>
                                                     <i class="fas fa-redo"></i>
-                                                </a>
+                                                </button>
                                             ` : ''}
                                             ${(sType === 'liqpay' || sysLower.includes('liqpay')) ? `
                                                 <a href="liqpay_receipt.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-success py-0 px-2 ms-1" style="font-size: 0.8rem;" title="Ручна відправка / перегляд квитанції LiqPay">
@@ -1059,6 +1081,46 @@
                     <a class="page-link" href="#" onclick="loadRefundHistory(${p.total_pages}); return false;" title="Остання сторінка">»</a>
                 </li>
             `;
+        }
+
+        async function openManualRefundModal(orderId) {
+            const modalEl = document.getElementById('manualRefundModal');
+            const titleEl = document.getElementById('manualRefundModalTitle');
+            const bodyEl = document.getElementById('manualRefundModalBody');
+            const tabLinkEl = document.getElementById('manualRefundOpenTabLink');
+
+            if (titleEl) {
+                titleEl.innerHTML = `Ручне повернення <a href="https://twice1.keycrm.app/app/orders/view/${encodeURIComponent(orderId)}" target="_blank" class="text-decoration-none">#${orderId}</a>`;
+            }
+            if (tabLinkEl) {
+                tabLinkEl.href = `manual_refund.php?order_id=${encodeURIComponent(orderId)}`;
+            }
+            if (bodyEl) {
+                bodyEl.innerHTML = `
+                    <div class="text-center py-4 text-muted">
+                        <div class="spinner-border text-primary mb-2" role="status"></div>
+                        <div>Виконується повернення для замовлення #${orderId}...</div>
+                    </div>
+                `;
+            }
+
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            modal.show();
+
+            try {
+                const res = await fetch(`manual_refund.php?order_id=${encodeURIComponent(orderId)}&modal=1`);
+                const html = await res.text();
+                if (bodyEl) {
+                    bodyEl.innerHTML = html;
+                }
+                if (typeof loadRefundHistory === 'function') {
+                    loadRefundHistory(typeof refundCurrentPage !== 'undefined' ? refundCurrentPage : 1);
+                }
+            } catch (err) {
+                if (bodyEl) {
+                    bodyEl.innerHTML = `<div class="alert alert-danger mb-0"><i class="fas fa-exclamation-triangle me-2"></i>Помилка запиту: ${err.message}</div>`;
+                }
+            }
         }
 
         async function checkPrivatRefundStatus(orderId, paymentSystem, refundKey, amount, btn) {
