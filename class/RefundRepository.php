@@ -399,9 +399,15 @@ class RefundRepository
         }
 
         // Фільтр за статусом
-        if (!empty($filters['status']) && in_array(strtoupper($filters['status']), ['SUCCESS', 'ERROR', 'WARNING', 'INFO'])) {
-            $where[] = "`status` = ?";
-            $params[] = strtoupper($filters['status']);
+        if (!empty($filters['status'])) {
+            $statusFilter = strtoupper(trim($filters['status']));
+            if ($statusFilter === 'CREATED_IN_BANK') {
+                $where[] = "`status` = 'SUCCESS'";
+                $where[] = "((`latest_msg` LIKE '%успішно створено%' OR `latest_msg` LIKE '%запит відправлено%' OR `latest_msg` LIKE '%wait_accept%' OR `latest_msg` LIKE '%processing%') AND `latest_msg` NOT LIKE '%підтверджено у виписці%' AND `latest_msg` NOT LIKE '%проведено у виписці%')";
+            } elseif (in_array($statusFilter, ['SUCCESS', 'ERROR', 'WARNING', 'INFO'], true)) {
+                $where[] = "`status` = ?";
+                $params[] = $statusFilter;
+            }
         }
 
         // Фільтр за типом платіжної системи

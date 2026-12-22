@@ -328,6 +328,7 @@
                             <select id="refundStatusFilter" class="form-select form-select-sm">
                                 <option value="">Всі статуси</option>
                                 <option value="SUCCESS">Успішно (SUCCESS)</option>
+                                <option value="CREATED_IN_BANK">Створено заявку на повернення в банку</option>
                                 <option value="ERROR">Помилка (ERROR)</option>
                                 <option value="WARNING">Увага (WARNING)</option>
                                 <option value="INFO">Інфо (INFO)</option>
@@ -881,6 +882,10 @@
                                     subBadge = '<div class="mt-1"><span class="badge bg-success bg-opacity-10 text-success border border-success-subtle" style="font-size: 0.7rem;">✓ Кошти повернено</span></div>';
                                 } else if (msg.includes('wait_accept') || msg.includes('processing')) {
                                     subBadge = '<div class="mt-1"><span class="badge bg-warning bg-opacity-10 text-dark border border-warning-subtle" style="font-size: 0.7rem;">⏳ В обробці LiqPay</span></div>';
+                                }
+                            } else if (sType === 'monobank') {
+                                if (status === 'SUCCESS' && msg.includes('processing')) {
+                                    subBadge = '<div class="mt-1"><span class="badge bg-warning bg-opacity-10 text-dark border border-warning-subtle" style="font-size: 0.7rem;">⏳ В обробці Monobank</span></div>';
                                 }
                             }
 
