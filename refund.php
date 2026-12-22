@@ -585,7 +585,17 @@ try {
         $type = $cfg['type'] ?? 'privatbank';
 
         // Захист: не даємо створити повернення через ПриватБанк IBAN, якщо замовлення оплачено онлайн-еквайрингом
-        if ($type === 'privatbank' && !empty($detectedSource['type'])) {
+        // (виняток: розділене повернення, коли передоплата через еквайринг уже вказана в іншому слоті ФОП 1/2)
+        $otherFopKey = ($usedFopIndex === 2) ? $ibanKey1 : $ibanKey2;
+        $otherFopHandledAcquiring = false;
+        if (!empty($otherFopKey)) {
+            list(, $otherCfg) = resolveFopConfig($otherFopKey, $config);
+            if ($otherCfg && in_array($otherCfg['type'] ?? '', ['liqpay', 'monobank', 'privat_payparts', 'payparts'], true)) {
+                $otherFopHandledAcquiring = true;
+            }
+        }
+
+        if ($type === 'privatbank' && !empty($detectedSource['type']) && !$otherFopHandledAcquiring) {
             $sysLabels = [
                 'liqpay' => 'LiqPay',
                 'monobank' => 'Monobank',
