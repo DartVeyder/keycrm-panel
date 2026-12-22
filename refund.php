@@ -611,8 +611,15 @@ try {
             $edrpou   = requireField($order_custom_fields, 'OR_1043', 'ЄДРПОУ отримувача (OR_1043)');
             $buyer    = requireField($order['buyer'] ?? [], 'full_name', 'ПІБ покупця');
 
-            $iban = preg_replace('/\s+/', '', $iban);
+            $iban = strtoupper(preg_replace('/\s+/', '', $iban));
             $edrpou = preg_replace('/\s+/', '', $edrpou);
+
+            if (!preg_match('/^UA\d{27}$/', $iban)) {
+                throw new Exception("Некоректний IBAN рахунок отримувача (OR_1039): «{$iban}» — має бути у форматі UA та 27 цифр (29 символів).");
+            }
+            if (!preg_match('/^\d{8,10}$/', $edrpou)) {
+                throw new Exception("Некоректний ІПН або ЄДРПОУ отримувача (OR_1043): «{$edrpou}» — має бути 8–10 цифр (можливо, вказано МФО банку замість ІПН).");
+            }
 
             if (empty($cfg['token']))   throw new Exception("Порожній токен API у конфігу ({$ibanKey})");
             if (empty($cfg['my_iban'])) throw new Exception("Порожній мій IBAN у конфігу ({$ibanKey})");

@@ -965,7 +965,7 @@
                                             <button class="btn btn-sm btn-outline-secondary py-0 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#${detailsId}" title="Показати всю історію" style="font-size: 0.8rem;">
                                                 <i class="fas fa-list"></i> Деталі
                                             </button>
-                                            ${isFirstInGroup && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
+                                            ${(isFirstInGroup || item.status === 'ERROR') && item.order_id !== 'UNKNOWN' && item.order_id !== 'SYSTEM' ? `
                                                 <a href="manual_refund.php?order_id=${item.order_id}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" title="Запустити вручну" style="font-size: 0.8rem;">
                                                     <i class="fas fa-redo"></i>
                                                 </a>

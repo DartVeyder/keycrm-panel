@@ -453,8 +453,8 @@ class RefundRepository
             $reason = trim($filters['error_reason']);
             $reasonPatterns = [
                 'acm0006'         => ['ACM0006', 'Uncaught error'],
-                'invalid_account' => ['PMTSRV0113', 'invalid account', 'MFO_B', 'ERR_WRONG_ACCOUNT', 'IBAN', 'рахунок отримувача'],
-                'invalid_edrpou'  => ['ЄДРПОУ', 'ІПН', 'nceo', 'edrpou'],
+                'invalid_account' => ['PMTSRV0113', 'invalid account', 'MFO_B', 'ERR_WRONG_ACCOUNT', 'ACCOUNT_B', 'IBAN', 'рахунок отримувача'],
+                'invalid_edrpou'  => ['ЄДРПОУ', 'ІПН', 'nceo', 'edrpou', 'okpo', 'OKPO_B', '8 and 10 characters'],
                 'missing_fields'     => ['Відсутнє або пусте поле'],
                 'wrong_payment_type' => ['Помилка способу оплати', 'Невідповідність способу оплати', 'оплачене через'],
                 'invalid_amount'     => ['WRONG_CANCEL_AMOUNT', 'err_wrong_amount', 'wrong_amount', 'wrong_amount_currency', 'amount_limit', 'payment_amount', 'invalid amount', 'wrong amount', 'cancel amount', 'refund amount', 'невірна сума', 'некоректна сума', 'неправильна сума', 'сума повернення', 'залишок оплати', 'перевищує суму', 'більше суми'],
