@@ -251,6 +251,169 @@ if (!function_exists('resolveFopConfig')) {
     }
 }
 
+if (!function_exists('detectOrderPaymentSource')) {
+    /**
+     * Визначає фактичний спосіб оплати замовлення (еквайринг) та суми з KeyCRM.
+     *
+     * @return array{type: ?string, fop: ?string, paid_amount: ?float, total_paid: float, order_total: float}
+     */
+    function detectOrderPaymentSource(array $order, array $config): array {
+        $monoMethodsMap = [
+            21 => 'Монобанк ФОП Балтарович',
+            37 => 'Монобанк Еквайринг ФОП Коцур',
+            38 => 'Монобанк Еквайринг ФОП Біланик М.І',
+            41 => 'Монобанк ФОП Коцур',
+            42 => 'Монобанк ФОП Любчинська',
+            43 => 'Монобанк ФОП Біланик',
+            44 => 'Монобанк Еквайринг ФОП Любчинська',
+            50 => 'Монобанк еквайринг ФОП Чукас Т.',
+            51 => 'Моно ФОП Чукас Т.',
+            52 => 'Монобанк ФОП Тожиєва',
+            53 => 'Монобанк Еквайринг ФОП Балтарович',
+            58 => 'Моно ФОП Козупас Т',
+            90 => 'Передоплпата Монобанк ФОП Тожиєва І',
+            93 => 'Монобанк Передоплата Еквайринг ФОП Любчинська',
+            94 => 'Монобанк Передоплата еквайринг ФОП Чукас Т.',
+        ];
+
+        $paypartsMethodsMap = [
+            15 => 'Оплата частинами на 3 платежі ФОП Василишин Т.О',
+            36 => 'Оплата частинами на 3 платежі ФОП Райша',
+            10 => 'Миттєва розстрочка 2 платежі',
+            12 => 'Миттєва розстрочка 4 платежі',
+        ];
+
+        $findLiqpayByPbk = static function (string $pbk) use ($config): ?string {
+            $fallback = null;
+            foreach ($config as $fopName => $cfg) {
+                if (($cfg['type'] ?? '') === 'liqpay' && ($cfg['public_key'] ?? '') === $pbk) {
+                    if (strpos($fopName, 'Передоплата') === false) {
+                        return $fopName;
+                    }
+                    $fallback = $fopName;
+                }
+            }
+            return $fallback;
+        };
+
+        $detectedType = null;
+        $detectedFop = null;
+        $detectedAmount = null;
+        $totalPaid = 0.0;
+        $orderTotal = (float)($order['grand_total'] ?? $order['total_price'] ?? 0);
+
+        $payments = !empty($order['payments']) && is_array($order['payments']) ? $order['payments'] : [];
+
+        // Спочатку аналізуємо оплачені платежі, потім — скасовані з реальною транзакцією
+        $sortedPayments = $payments;
+        usort($sortedPayments, static function ($a, $b) {
+            $aPaid = (($a['status'] ?? '') === 'paid') ? 0 : 1;
+            $bPaid = (($b['status'] ?? '') === 'paid') ? 0 : 1;
+            return $aPaid <=> $bPaid;
+        });
+
+        foreach ($sortedPayments as $payment) {
+            if (!empty($payment['is_expense'])) {
+                continue;
+            }
+
+            $pStatus = strtolower((string)($payment['status'] ?? ''));
+            $pAmount = (float)($payment['amount'] ?? 0);
+            if ($pStatus === 'paid' && $pAmount > 0) {
+                $totalPaid += $pAmount;
+            }
+
+            if ($detectedType !== null) {
+                continue;
+            }
+
+            $desc = trim(($payment['description'] ?? '') . ' ' . ($payment['comment'] ?? ''));
+            $paymentMethodId = $payment['payment_method_id'] ?? null;
+            $fiscalName = $payment['fiscal_result']['payment_name'] ?? '';
+            $hasTxEvidence = !empty($payment['transaction_uuid'])
+                || !empty($payment['fiscal_result'])
+                || stripos($desc, 'LIQPAY ID') !== false
+                || stripos($desc, 'SOID') !== false
+                || stripos($desc, 'PBK') !== false
+                || stripos($desc, 'Оплата частинами') !== false
+                || stripos($desc, 'Оплата Частинами') !== false;
+
+            // Ігноруємо порожні невдалі/скасовані спроби без транзакції
+            if ($pStatus !== 'paid' && !$hasTxEvidence) {
+                continue;
+            }
+
+            // 1. LiqPay
+            if ($paymentMethodId == 61 || stripos($desc, 'PBK') !== false || stripos($desc, 'LIQPAY ID') !== false) {
+                $detectedType = 'liqpay';
+                $detectedAmount = $pAmount > 0 ? $pAmount : null;
+                if (preg_match('/PBK\s+([a-zA-Z0-9]+)/i', $desc, $pbkMatches)) {
+                    $detectedFop = $findLiqpayByPbk($pbkMatches[1]);
+                }
+                continue;
+            }
+
+            // 2. Monobank
+            if (($paymentMethodId && isset($monoMethodsMap[$paymentMethodId])) || stripos($fiscalName, 'Plata by mono') !== false) {
+                $detectedType = 'monobank';
+                $detectedAmount = $pAmount > 0 ? $pAmount : null;
+                if ($paymentMethodId && isset($monoMethodsMap[$paymentMethodId])) {
+                    list($resolvedFop) = resolveFopConfig($monoMethodsMap[$paymentMethodId], $config);
+                    if ($resolvedFop) {
+                        $detectedFop = $resolvedFop;
+                    }
+                }
+                continue;
+            }
+
+            // 3. PayParts (Оплата частинами)
+            if (($paymentMethodId && isset($paypartsMethodsMap[$paymentMethodId]))
+                || stripos($desc, 'Оплата частинами') !== false
+                || stripos($desc, 'Оплата Частинами') !== false
+                || stripos($desc, 'Розрахунки "Оплата Частинами"') !== false
+            ) {
+                $detectedType = 'privat_payparts';
+                $detectedAmount = $pAmount > 0 ? $pAmount : null;
+                if ($paymentMethodId && isset($paypartsMethodsMap[$paymentMethodId])) {
+                    list($resolvedFop) = resolveFopConfig($paypartsMethodsMap[$paymentMethodId], $config);
+                    if ($resolvedFop) {
+                        $detectedFop = $resolvedFop;
+                    }
+                } else {
+                    foreach ($config as $cKey => $cVal) {
+                        if (in_array($cVal['type'] ?? '', ['privat_payparts', 'payparts'], true)) {
+                            list($resolvedFop) = resolveFopConfig($cKey, $config);
+                            if ($resolvedFop) {
+                                $detectedFop = $resolvedFop;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Якщо в payments не знайдено LiqPay, перевіряємо buyer_comment
+        if ($detectedType === null && !empty($order['buyer_comment'])) {
+            $bc = trim((string)$order['buyer_comment']);
+            if (preg_match('/PBK\s+([a-zA-Z0-9]+)/i', $bc, $m)) {
+                $detectedType = 'liqpay';
+                $detectedFop = $findLiqpayByPbk($m[1]);
+            } elseif (preg_match('/LIQPAY\s*ID\s+\d+/i', $bc)) {
+                $detectedType = 'liqpay';
+            }
+        }
+
+        return [
+            'type' => $detectedType,
+            'fop' => $detectedFop,
+            'paid_amount' => $detectedAmount,
+            'total_paid' => round($totalPaid, 2),
+            'order_total' => round($orderTotal, 2),
+        ];
+    }
+}
+
 $fpLock = null;
 $lockFile = null;
 $lockAcquired = false;
@@ -395,84 +558,9 @@ try {
             }
         }
 
-        if (empty($ibanKey) && !empty($order['payments']) && is_array($order['payments'])) {
-            foreach ($order['payments'] as $payment) {
-                $desc = $payment['description'] ?? $payment['comment'] ?? '';
-                $paymentMethodId = $payment['payment_method_id'] ?? null;
-
-                // LiqPay по PBK
-                if (($paymentMethodId == 61 || strpos($desc, 'PBK') !== false) && preg_match('/PBK\s+([a-zA-Z0-9]+)/i', $desc, $pbkMatches)) {
-                    $pbk = $pbkMatches[1];
-                    foreach ($config as $fopName => $cfg) {
-                        if (($cfg['type'] ?? '') === 'liqpay' && ($cfg['public_key'] ?? '') === $pbk) {
-                            if (strpos($fopName, 'Передоплата') === false) {
-                                $ibanKey = $fopName;
-                                break 2;
-                            } else {
-                                $ibanKey = $fopName;
-                            }
-                        }
-                    }
-                }
-
-                // Monobank по payment_method_id
-                $monoMethodsMap = [
-                    21 => 'Монобанк ФОП Балтарович',
-                    37 => 'Монобанк Еквайринг ФОП Коцур',
-                    38 => 'Монобанк Еквайринг ФОП Біланик М.І',
-                    41 => 'Монобанк ФОП Коцур',
-                    42 => 'Монобанк ФОП Любчинська',
-                    43 => 'Монобанк ФОП Біланик',
-                    44 => 'Монобанк Еквайринг ФОП Любчинська',
-                    50 => 'Монобанк еквайринг ФОП Чукас Т.',
-                    51 => 'Моно ФОП Чукас Т.',
-                    52 => 'Монобанк ФОП Тожиєва',
-                    53 => 'Монобанк Еквайринг ФОП Балтарович',
-                    58 => 'Моно ФОП Козупас Т',
-                    90 => 'Передоплпата Монобанк ФОП Тожиєва І',
-                    93 => 'Монобанк Передоплата Еквайринг ФОП Любчинська',
-                    94 => 'Монобанк Передоплата еквайринг ФОП Чукас Т.',
-                ];
-
-                if ($paymentMethodId && isset($monoMethodsMap[$paymentMethodId])) {
-                    $candidateFop = $monoMethodsMap[$paymentMethodId];
-                    list($resolvedFop) = resolveFopConfig($candidateFop, $config);
-                    if ($resolvedFop) {
-                        $ibanKey = $resolvedFop;
-                        break;
-                    }
-                }
-
-                // PayParts (Оплата частинами ПриватБанк) по payment_method_id
-                $paypartsMethodsMap = [
-                    15 => 'Оплата частинами на 3 платежі ФОП Василишин Т.О',
-                    36 => 'Оплата частинами на 3 платежі ФОП Райша',
-                    10 => 'Миттєва розстрочка 2 платежі',
-                    12 => 'Миттєва розстрочка 4 платежі',
-                ];
-
-                if ($paymentMethodId && isset($paypartsMethodsMap[$paymentMethodId])) {
-                    $candidateFop = $paypartsMethodsMap[$paymentMethodId];
-                    list($resolvedFop) = resolveFopConfig($candidateFop, $config);
-                    if ($resolvedFop) {
-                        $ibanKey = $resolvedFop;
-                        break;
-                    }
-                }
-
-                // PayParts по опису платежу (наприклад, "Оплата частинами.Сума договору...")
-                if (stripos($desc, 'Оплата частинами') !== false || stripos($desc, 'Оплата Частинами') !== false || stripos($desc, 'Розрахунки "Оплата Частинами"') !== false) {
-                    foreach ($config as $cKey => $cVal) {
-                        if (in_array($cVal['type'] ?? '', ['privat_payparts', 'payparts'])) {
-                            list($resolvedFop) = resolveFopConfig($cKey, $config);
-                            if ($resolvedFop) {
-                                $ibanKey = $resolvedFop;
-                                break 2;
-                            }
-                        }
-                    }
-                }
-            }
+        $detectedSource = detectOrderPaymentSource($order, $config);
+        if (empty($ibanKey) && !empty($detectedSource['fop'])) {
+            $ibanKey = $detectedSource['fop'];
         }
 
         if (empty($ibanKey)) {
@@ -495,6 +583,28 @@ try {
         }
         $ibanKey = $matchedKey;
         $type = $cfg['type'] ?? 'privatbank';
+
+        // Захист: не даємо створити повернення через ПриватБанк IBAN, якщо замовлення оплачено онлайн-еквайрингом
+        if ($type === 'privatbank' && !empty($detectedSource['type'])) {
+            $sysLabels = [
+                'liqpay' => 'LiqPay',
+                'monobank' => 'Monobank',
+                'privat_payparts' => 'Оплата частинами (ПриватБанк)',
+            ];
+            $sysLabel = $sysLabels[$detectedSource['type']] ?? $detectedSource['type'];
+            $fopHint = !empty($detectedSource['fop']) ? " ({$detectedSource['fop']})" : '';
+            $amtHint = !empty($detectedSource['paid_amount']) ? " на суму {$detectedSource['paid_amount']} грн" : '';
+            $fixHint = !empty($detectedSource['fop']) ? "на «{$detectedSource['fop']}»" : "на {$sysLabel}";
+            throw new Exception("Помилка способу оплати: замовлення оплачене через {$sysLabel}{$fopHint}{$amtHint}, але вибрано «{$ibanKey}» (ПриватБанк IBAN). Змініть тип оплати {$fixHint}.");
+        }
+
+        // Захист від перевищення суми для ПриватБанк IBAN відносно суми замовлення/оплати в KeyCRM
+        if ($type === 'privatbank') {
+            $maxOrderAmount = max((float)($detectedSource['order_total'] ?? 0), (float)($detectedSource['total_paid'] ?? 0));
+            if ($maxOrderAmount > 0 && (float)$amount > $maxOrderAmount + 0.001) {
+                throw new Exception("Невірна сума повернення: запитано {$amount} грн, але сума замовлення/оплати в KeyCRM становить {$maxOrderAmount} грн");
+            }
+        }
 
         if ($type === 'privatbank') {
             $iban     = requireField($order_custom_fields, 'OR_1039', 'Рахунок отримувача (OR_1039)');
@@ -725,6 +835,22 @@ try {
 
                 if (empty($monoInvoiceId)) {
                     throw new Exception("Не знайдено ідентифікатор інвойсу Monobank (invoiceId). Вкажіть його у полі payment order id (OR_1034) або у коментарі покупця");
+                }
+
+                // Перевірка суми надходження в Monobank перед поверненням
+                try {
+                    $monoStatusInfo = $api->status($monoInvoiceId);
+                    if (!empty($monoStatusInfo['amount']) && (int)$monoStatusInfo['amount'] > 0) {
+                        $monoPaidAmount = round(((int)$monoStatusInfo['amount']) / 100, 2);
+                        if ((float)$amount > $monoPaidAmount + 0.001) {
+                            throw new Exception("Невірна сума повернення: запитано {$amount} грн, але сума надходження в Monobank становить {$monoPaidAmount} грн");
+                        }
+                    }
+                } catch (Exception $monoStatusEx) {
+                    if (strpos($monoStatusEx->getMessage(), 'Невірна сума повернення:') === 0) {
+                        throw $monoStatusEx;
+                    }
+                    logMessage($orderId, "WARNING: [{$fopLabel}] Не вдалося перевірити суму в Monobank для {$monoInvoiceId}: " . $monoStatusEx->getMessage(), $logFile);
                 }
 
                 $extRef = "REF-{$orderId}-{$usedFopIndex}";
