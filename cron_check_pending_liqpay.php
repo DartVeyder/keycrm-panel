@@ -12,8 +12,10 @@ $logger = new SyncLogger(__DIR__ . '/logs', true, true, 'liqpay_check_');
 $keyCrm = new KeyCrmV2();
 $refundRepo = new RefundRepository();
 
-// Статуси, що означають "Повернення" (згідно webhook_change_order_status.php)
-$statusIds = [31, 33, 34, 39, 79, 80, 115, 11, 38, 40, 117, 116];
+// Статуси, що означають "Повернення" (з refund_config.php)
+$statusIds = (isset($refund_statuses) && is_array($refund_statuses) && !empty($refund_statuses))
+    ? $refund_statuses
+    : [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
 // Додаємо сортування за часом оновлення, щоб найсвіжіші були першими
 $filter = "filter[status_id]=" . implode(',', $statusIds) . "&sort=-updated_at";
 

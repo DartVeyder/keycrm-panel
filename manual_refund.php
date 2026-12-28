@@ -124,7 +124,13 @@ if ($isModal && $orderId) {
                     <hr>
                     <h5 class="mb-3 text-secondary">Останні замовлення на повернення</h5>
                     <?php
-                        $statusIds = [31, 33, 34, 39, 79, 80, 115, 11, 38, 40, 117, 116];
+                        $statusIds = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
+                        if (file_exists(__DIR__ . '/refund_config.php')) {
+                            require(__DIR__ . '/refund_config.php');
+                            if (isset($refund_statuses) && is_array($refund_statuses) && !empty($refund_statuses)) {
+                                $statusIds = $refund_statuses;
+                            }
+                        }
                         $filter = "filter[status_id]=" . implode(',', $statusIds) . "&sort=-updated_at";
                         $keyCrm = new KeyCrmV2();
                         $recentOrders = $keyCrm->orders($filter, 1); // Завантажуємо тільки першу сторінку (до 50 замовлень)

@@ -15,7 +15,7 @@ $configFile = __DIR__ . '/refund_config.php';
 
 // Завантаження старих налаштувань для збереження токенів
 $oldConfig = [];
-$oldRefundStatuses = [31, 33, 34, 39, 79, 80, 115, 11, 38, 40, 117, 116];
+$oldRefundStatuses = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
 if (file_exists($configFile)) {
     require($configFile);
     $oldConfig = $config ?? [];

@@ -81,7 +81,7 @@ try {
             }
         }
 
-        $statusIds = [31, 33, 34, 39, 79, 80, 115, 11, 38, 40, 117, 116];
+        $statusIds = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
         if (file_exists(__DIR__ . '/refund_config.php')) {
             require(__DIR__ . '/refund_config.php');
             if (isset($refund_statuses) && is_array($refund_statuses)) {
