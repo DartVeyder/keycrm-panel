@@ -124,16 +124,19 @@ if ($isModal && $orderId) {
                     <hr>
                     <h5 class="mb-3 text-secondary">Останні замовлення на повернення</h5>
                     <?php
-                        $statusIds = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
+                        $statusIds = [];
                         if (file_exists(__DIR__ . '/refund_config.php')) {
                             require(__DIR__ . '/refund_config.php');
-                            if (isset($refund_statuses) && is_array($refund_statuses) && !empty($refund_statuses)) {
-                                $statusIds = $refund_statuses;
+                            if (isset($refund_statuses) && is_array($refund_statuses)) {
+                                $statusIds = array_values(array_map('intval', $refund_statuses));
                             }
                         }
-                        $filter = "filter[status_id]=" . implode(',', $statusIds) . "&sort=-updated_at";
-                        $keyCrm = new KeyCrmV2();
-                        $recentOrders = $keyCrm->orders($filter, 1); // Завантажуємо тільки першу сторінку (до 50 замовлень)
+                        $recentOrders = [];
+                        if (!empty($statusIds)) {
+                            $filter = "filter[status_id]=" . implode(',', $statusIds) . "&sort=-updated_at";
+                            $keyCrm = new KeyCrmV2();
+                            $recentOrders = $keyCrm->orders($filter, 1); // Завантажуємо тільки першу сторінку (до 50 замовлень)
+                        }
                         
                         $statusField = 'OR_1042'; 
                         $fopField = 'OR_1047';

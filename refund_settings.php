@@ -15,11 +15,11 @@ $configFile = __DIR__ . '/refund_config.php';
 
 // Завантаження старих налаштувань для збереження токенів
 $oldConfig = [];
-$oldRefundStatuses = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
+$oldRefundStatuses = [];
 if (file_exists($configFile)) {
     require($configFile);
     $oldConfig = $config ?? [];
-    $oldRefundStatuses = $refund_statuses ?? $oldRefundStatuses;
+    $oldRefundStatuses = (isset($refund_statuses) && is_array($refund_statuses)) ? $refund_statuses : [];
 }
 
 // Обробка AJAX POST запиту для збереження конфігурації

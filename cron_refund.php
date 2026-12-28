@@ -5,16 +5,16 @@ require_once(__DIR__ . '/class/KeyCrmV2.php');
 
 $keyCrm = new KeyCrmV2();
 
-// Статуси, що означають "Повернення" (єдине джерело правди — refund_config.php)
-$statusIds = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
+// Статуси, що означають "Повернення" — беремо ВИКЛЮЧНО з refund_config.php
+$statusIds = [];
 if (file_exists(__DIR__ . '/refund_config.php')) {
     require(__DIR__ . '/refund_config.php');
     if (isset($refund_statuses) && is_array($refund_statuses)) {
-        $statusIds = $refund_statuses;
+        $statusIds = array_values(array_map('intval', $refund_statuses));
     }
 }
 if (empty($statusIds)) {
-    echo "Список статусів для автоповернення порожній. Завершення.\n";
+    echo "Список статусів для автоповернення в refund_config.php порожній. Завершення.\n";
     exit;
 }
 // Додаємо сортування за часом оновлення, щоб найсвіжіші були першими

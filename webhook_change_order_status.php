@@ -81,14 +81,14 @@ try {
             }
         }
 
-        $statusIds = [31, 33, 34, 39, 40, 79, 80, 115, 116, 117];
+        $statusIds = [];
         if (file_exists(__DIR__ . '/refund_config.php')) {
             require(__DIR__ . '/refund_config.php');
             if (isset($refund_statuses) && is_array($refund_statuses)) {
-                $statusIds = $refund_statuses;
+                $statusIds = array_values(array_map('intval', $refund_statuses));
             }
         }
-        $isRefundStatus = in_array($orderStatusId, $statusIds);
+        $isRefundStatus = !empty($statusIds) && in_array((int)$orderStatusId, $statusIds, true);
         if ($isRefundStatus && $orderKC_id) {
             // для повернення коштів і скасування замовлення в prestashop не змінюємо статус замовлення в prestashop
             $order = $keyCrm->order($orderKC_id);
