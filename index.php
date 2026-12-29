@@ -421,6 +421,7 @@
                                 <tr>
                                     <th style="width: 155px;">Останнє оновлення</th>
                                     <th style="width: 135px;">Замовлення</th>
+                                    <th style="width: 175px;">Статус KeyCRM</th>
                                     <th style="width: 165px;">Система</th>
                                     <th style="width: 210px;">ФОП</th>
                                     <th style="width: 100px;">Сума</th>
@@ -796,7 +797,7 @@
         async function loadRefundHistory(page = 1) {
             currentRefundPage = page;
             const tbody = document.getElementById('refundsTableBody');
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">Завантаження з бази даних...</div></td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center py-4"><div class="spinner-border text-primary" role="status"></div><div class="small text-muted mt-2">Завантаження з бази даних...</div></td></tr>';
             
             const search = document.getElementById('refundSearchInput')?.value || '';
             const status = document.getElementById('refundStatusFilter')?.value || '';
@@ -845,8 +846,33 @@
                     }
                     tbody.innerHTML = '';
                     if (!data.history || data.history.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
+                        tbody.innerHTML = '<tr><td colspan="9" class="text-center py-4 text-muted"><i class="fas fa-inbox fa-2x mb-2 d-block"></i>Записів не знайдено</td></tr>';
                     } else {
+                        const allowedRefundStatuses = Array.isArray(data.allowed_refund_statuses)
+                            ? data.allowed_refund_statuses.map(Number)
+                            : [];
+
+                        const escapeHtml = (str) => String(str ?? '')
+                            .replace(/&/g, '&amp;')
+                            .replace(/</g, '&lt;')
+                            .replace(/>/g, '&gt;')
+                            .replace(/"/g, '&quot;');
+
+                        const buildCrmStatusBadge = (item) => {
+                            const cid = item.crm_status_id !== null && item.crm_status_id !== undefined ? Number(item.crm_status_id) : null;
+                            const cname = (item.crm_status_name || '').trim();
+                            if (cid === null && !cname) {
+                                return '<span class="text-muted small">—</span>';
+                            }
+                            const label = cname
+                                ? `${escapeHtml(cname)}${cid !== null ? ` <span class="text-muted">(#${cid})</span>` : ''}`
+                                : `#${cid}`;
+                            const isUnexpected = cid !== null && allowedRefundStatuses.length > 0 && !allowedRefundStatuses.includes(cid);
+                            if (isUnexpected) {
+                                return `<span class="badge bg-warning bg-opacity-25 text-dark border border-warning text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;" title="Статус не входить до списку дозволених для автоповернення"><i class="fas fa-exclamation-triangle text-warning me-1"></i>${label}</span>`;
+                            }
+                            return `<span class="badge bg-light text-dark border text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;">${label}</span>`;
+                        };
                         // Групуємо записи за order_id (зберігаючи порядок появи)
                         const orderGroups = [];
                         const groupMap = new Map();
@@ -939,7 +965,10 @@
                                     else if (msg.status === 'ERROR') badge = '<span class="badge bg-danger" style="width: 60px; display: inline-block; text-align: center;">ERROR</span>';
                                     else if (msg.status === 'WARNING') badge = '<span class="badge bg-warning text-dark" style="width: 60px; display: inline-block; text-align: center;">WARN</span>';
                                     else badge = '<span class="badge bg-info text-dark" style="width: 60px; display: inline-block; text-align: center;">INFO</span>';
-                                    return `<div class="mb-1"><small class="text-muted" style="font-family: monospace;">[${msg.date}]</small> ${badge} <small class="text-break">${msg.text}</small></div>`;
+                                    const msgCrmBadge = (msg.crm_status_name || msg.crm_status_id)
+                                        ? ` <span class="badge bg-light text-dark border" style="font-size: 0.68rem;">${escapeHtml(msg.crm_status_name || '')}${msg.crm_status_id ? ` #${msg.crm_status_id}` : ''}</span>`
+                                        : '';
+                                    return `<div class="mb-1"><small class="text-muted" style="font-family: monospace;">[${msg.date}]</small> ${badge}${msgCrmBadge} <small class="text-break">${msg.text}</small></div>`;
                                 }).join('');
 
                                 const detailsId = 'details_' + (item.id ? item.id : (item.order_id + '_' + (item.refund_key || 'DEFAULT')).toString().replace(/[^a-zA-Z0-9_\-]/g, '_'));
@@ -978,6 +1007,7 @@
                                     <tr style="${rowStyles.join('; ')}">
                                         <td class="text-nowrap small text-muted">${item.date}</td>
                                         <td ${orderCellStyle}>${orderCellHtml}</td>
+                                        <td>${buildCrmStatusBadge(item)}</td>
                                         <td><div class="d-flex align-items-center flex-wrap gap-1">${fopTag}${systemBadge}</div></td>
                                         <td>${buildFopCell(item)}</td>
                                         <td>${amountText}</td>
@@ -1008,7 +1038,7 @@
                                         </td>
                                     </tr>
                                     <tr class="collapse" id="${detailsId}">
-                                        <td colspan="8" class="bg-light p-3 border-bottom">
+                                        <td colspan="9" class="bg-light p-3 border-bottom">
                                             <div class="mb-2"><strong>Усі логи по замовленню #${item.order_id}${item.refund_key && item.refund_key !== 'DEFAULT' ? ' (' + item.refund_key + ')' : ''} (${(item.messages || []).length} записів):</strong></div>
                                             ${detailsHtml || '<div class="text-muted small">Немає додаткових деталей</div>'}
                                         </td>
@@ -1022,7 +1052,7 @@
                     showToast('Помилка: ' + (data.message || 'Не вдалося завантажити історію'), 'danger');
                 }
             } catch (err) {
-                tbody.innerHTML = '<tr><td colspan="8" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
                 showToast('Помилка завантаження історії повернень', 'danger');
             }
         }

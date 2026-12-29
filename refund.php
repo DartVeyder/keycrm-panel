@@ -26,7 +26,18 @@ $logFile = __DIR__ . '/logs/refund.log';
 if (!function_exists('logMessage')) {
     function logMessage($orderId, $message, $logFile) {
         $time = date('Y-m-d H:i:s');
-        @file_put_contents($logFile, "[$time] [Order #{$orderId}] $message\n", FILE_APPEND);
+        $crmStatus = $GLOBALS['currentRefundCrmStatus'] ?? null;
+        $crmStatusId = (is_array($crmStatus) && isset($crmStatus['id']) && $crmStatus['id'] !== null) ? (int)$crmStatus['id'] : null;
+        $crmStatusName = (is_array($crmStatus) && !empty($crmStatus['name'])) ? (string)$crmStatus['name'] : null;
+
+        $statusTag = '';
+        if ($crmStatusId !== null && $crmStatusName !== null) {
+            $statusTag = " [Статус CRM: {$crmStatusName} (#{$crmStatusId})]";
+        } elseif ($crmStatusId !== null) {
+            $statusTag = " [Статус CRM: #{$crmStatusId}]";
+        }
+
+        @file_put_contents($logFile, "[$time] [Order #{$orderId}]{$statusTag} $message\n", FILE_APPEND);
         @chmod($logFile, 0666);
 
         // Зберігаємо історію повернення у базі даних
@@ -36,7 +47,7 @@ if (!function_exists('logMessage')) {
             if ($refundRepo === null) {
                 $refundRepo = new RefundRepository();
             }
-            $refundRepo->log($orderId, $message, $time);
+            $refundRepo->log($orderId, $message, $time, $crmStatusId, $crmStatusName);
         } catch (Throwable $e) {
             @file_put_contents(__DIR__ . '/logs/errors.log', "[" . date('Y-m-d H:i:s') . "] RefundRepository log error: " . $e->getMessage() . "\n", FILE_APPEND);
         }
@@ -424,6 +435,12 @@ try {
     // 1. Отримання замовлення та кастомних полів
     // ------------------------------------------------------------
     $orderId = $order['id'] ?? 'UNKNOWN';
+    $orderCrmStatusId = isset($order['status_id']) ? (int)$order['status_id'] : (isset($order['status']['id']) ? (int)$order['status']['id'] : null);
+    $orderCrmStatusName = !empty($order['status']['name']) ? (string)$order['status']['name'] : null;
+    $GLOBALS['currentRefundCrmStatus'] = [
+        'id' => $orderCrmStatusId,
+        'name' => $orderCrmStatusName,
+    ];
 
     // Захист від паралельного (одночасного) виконання повернення для одного замовлення
     if ($orderId !== 'UNKNOWN') {
@@ -451,6 +468,21 @@ try {
         $oldTmpLock = sys_get_temp_dir() . '/keycrm_refund_' . $orderId . '.lock';
         if (file_exists($oldTmpLock)) {
             @unlink($oldTmpLock);
+        }
+    }
+
+    // Подвійний захист: якщо запуск автоматичний (не через manual_refund.php),
+    // перевіряємо актуальний статус замовлення за refund_config.php
+    if (empty($isManualRefund)) {
+        $allowedRefundStatuses = (isset($refund_statuses) && is_array($refund_statuses))
+            ? array_values(array_map('intval', $refund_statuses))
+            : [];
+        if ($orderCrmStatusId !== null && !in_array($orderCrmStatusId, $allowedRefundStatuses, true)) {
+            $stLabel = $orderCrmStatusName ? "«{$orderCrmStatusName}» (#{$orderCrmStatusId})" : "#{$orderCrmStatusId}";
+            $msg = "WARNING: Автоповернення заблоковано — статус замовлення {$stLabel} не входить до списку дозволених у refund_config.php";
+            logMessage($orderId, $msg, $logFile);
+            echo $msg;
+            return;
         }
     }
  
@@ -1040,6 +1072,7 @@ try {
     echo $statusText . " | " . $commentText;
 
 } finally {
+    unset($GLOBALS['currentRefundCrmStatus']);
     if (is_resource($fpLock)) {
         if ($lockAcquired) {
             @flock($fpLock, LOCK_UN);

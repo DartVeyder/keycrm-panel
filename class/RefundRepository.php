@@ -8,6 +8,7 @@ class RefundRepository
 {
     private PDO $pdo;
     private array $refundConfig = [];
+    private array $refundStatuses = [];
 
     public function __construct(?PDO $pdo = null)
     {
@@ -28,6 +29,9 @@ class RefundRepository
         if (file_exists($configFile)) {
             require $configFile;
             $this->refundConfig = $config ?? [];
+            $this->refundStatuses = (isset($refund_statuses) && is_array($refund_statuses))
+                ? array_values(array_map('intval', $refund_statuses))
+                : [];
         }
 
         $this->ensureTables();
@@ -38,7 +42,7 @@ class RefundRepository
      */
     public function ensureTables(): void
     {
-        $markerFile = dirname(__DIR__) . '/logs/.refund_schema_v5';
+        $markerFile = dirname(__DIR__) . '/logs/.refund_schema_v6';
         if (file_exists($markerFile)) {
             return;
         }
@@ -48,6 +52,8 @@ class RefundRepository
             `order_id` VARCHAR(64) NOT NULL,
             `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT',
             `status` VARCHAR(32) NOT NULL DEFAULT 'INFO',
+            `crm_status_id` INT NULL,
+            `crm_status_name` VARCHAR(255) NULL,
             `payment_system` VARCHAR(255) NULL,
             `system_type` VARCHAR(64) NULL,
             `amount` DECIMAL(12,2) NULL,
@@ -60,6 +66,7 @@ class RefundRepository
             INDEX `idx_updated_at` (`updated_at`),
             INDEX `idx_group_sort` (`group_updated_at`, `order_id`, `refund_key`, `id`),
             INDEX `idx_status` (`status`),
+            INDEX `idx_crm_status_id` (`crm_status_id`),
             INDEX `idx_system_type` (`system_type`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
 
@@ -68,6 +75,8 @@ class RefundRepository
             `order_id` VARCHAR(64) NOT NULL,
             `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT',
             `status` VARCHAR(32) NOT NULL DEFAULT 'INFO',
+            `crm_status_id` INT NULL,
+            `crm_status_name` VARCHAR(255) NULL,
             `message` TEXT NOT NULL,
             `created_at` DATETIME NOT NULL,
             INDEX `idx_order_id` (`order_id`),
@@ -96,10 +105,16 @@ class RefundRepository
         $hasOrdersKey = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'refund_key'")->fetch();
         $hasOrdersAmount = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'amount'")->fetch();
         $hasGroupUpdated = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'group_updated_at'")->fetch();
+        $hasOrdersCrmStatus = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_orders LIKE 'crm_status_id'")->fetch();
         $hasLogsKey   = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_logs LIKE 'refund_key'")->fetch();
+        $hasLogsCrmStatus = (bool)$this->pdo->query("SHOW COLUMNS FROM refund_logs LIKE 'crm_status_id'")->fetch();
 
         if (!$hasLogsKey) {
             $this->pdo->exec("ALTER TABLE refund_logs ADD COLUMN `refund_key` VARCHAR(128) NOT NULL DEFAULT 'DEFAULT' AFTER `order_id`, ADD INDEX `idx_order_refund` (`order_id`, `refund_key`)");
+        }
+
+        if (!$hasLogsCrmStatus) {
+            $this->pdo->exec("ALTER TABLE refund_logs ADD COLUMN `crm_status_id` INT NULL AFTER `status`, ADD COLUMN `crm_status_name` VARCHAR(255) NULL AFTER `crm_status_id`");
         }
 
         $needsRebuild = false;
@@ -116,6 +131,10 @@ class RefundRepository
 
         if (!$hasGroupUpdated) {
             $this->pdo->exec("ALTER TABLE refund_orders ADD COLUMN `group_updated_at` DATETIME NULL AFTER `updated_at`, ADD INDEX `idx_group_sort` (`group_updated_at`, `order_id`, `refund_key`, `id`)");
+        }
+
+        if (!$hasOrdersCrmStatus) {
+            $this->pdo->exec("ALTER TABLE refund_orders ADD COLUMN `crm_status_id` INT NULL AFTER `status`, ADD COLUMN `crm_status_name` VARCHAR(255) NULL AFTER `crm_status_id`, ADD INDEX `idx_crm_status_id` (`crm_status_id`)");
         }
 
         if ($needsRebuild) {
@@ -168,7 +187,7 @@ class RefundRepository
     {
         $this->pdo->exec("TRUNCATE TABLE refund_orders");
 
-        $stmt = $this->pdo->query("SELECT `id`, `order_id`, `status`, `message`, `created_at` FROM refund_logs ORDER BY `created_at` ASC, `id` ASC");
+        $stmt = $this->pdo->query("SELECT `id`, `order_id`, `status`, `crm_status_id`, `crm_status_name`, `message`, `created_at` FROM refund_logs ORDER BY `created_at` ASC, `id` ASC");
         $logs = $stmt->fetchAll();
 
         $updateLog = $this->pdo->prepare("UPDATE refund_logs SET `refund_key` = ? WHERE `id` = ?");
@@ -190,6 +209,11 @@ class RefundRepository
             $msg = $log['message'];
             $date = $log['created_at'];
             $status = $log['status'];
+            $crmStatusId = $log['crm_status_id'] !== null ? (int)$log['crm_status_id'] : null;
+            $crmStatusName = $log['crm_status_name'] ?: null;
+            if ($crmStatusId === null && $crmStatusName === null) {
+                list($crmStatusId, $crmStatusName) = $this->extractCrmStatus($msg);
+            }
 
             list($detectedSystem, $detectedType) = $this->detectSystem($msg);
             $detectedAmount = $this->extractAmount($msg);
@@ -200,7 +224,7 @@ class RefundRepository
             }
 
             $updateLog->execute([$refundKey, $log['id']]);
-            $this->upsertOrderSummary($oid, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $msg, $date, false);
+            $this->upsertOrderSummary($oid, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $msg, $date, false, $crmStatusId, $crmStatusName);
         }
 
         $this->syncGroupUpdatedAt();
@@ -214,11 +238,15 @@ class RefundRepository
      * @param string|null $date
      * @return void
      */
-    public function log($orderId, string $message, ?string $date = null): void
+    public function log($orderId, string $message, ?string $date = null, ?int $crmStatusId = null, ?string $crmStatusName = null): void
     {
         $orderId = trim((string)$orderId);
         if ($orderId === '') {
             $orderId = 'UNKNOWN';
+        }
+
+        if ($crmStatusId === null && $crmStatusName === null) {
+            list($crmStatusId, $crmStatusName) = $this->extractCrmStatus($message);
         }
 
         $date = $date ?? date('Y-m-d H:i:s');
@@ -231,11 +259,11 @@ class RefundRepository
         $refundKey = $this->resolveRefundKey($orderId, $message, $detectedSystem);
 
         // 2. Запис у повний журнал подій
-        $stmtLog = $this->pdo->prepare("INSERT INTO refund_logs (`order_id`, `refund_key`, `status`, `message`, `created_at`) VALUES (?, ?, ?, ?, ?)");
-        $stmtLog->execute([$orderId, $refundKey, $status, $cleanMessage, $date]);
+        $stmtLog = $this->pdo->prepare("INSERT INTO refund_logs (`order_id`, `refund_key`, `status`, `crm_status_id`, `crm_status_name`, `message`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        $stmtLog->execute([$orderId, $refundKey, $status, $crmStatusId, $crmStatusName, $cleanMessage, $date]);
 
         // 3. Оновлення / створення запису в зведеній таблиці refund_orders
-        $this->upsertOrderSummary($orderId, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $cleanMessage, $date);
+        $this->upsertOrderSummary($orderId, $refundKey, $status, $detectedSystem, $detectedType, $detectedAmount, $cleanMessage, $date, true, $crmStatusId, $crmStatusName);
     }
 
     /**
@@ -299,7 +327,9 @@ class RefundRepository
         ?float $detectedAmount,
         string $cleanMessage,
         string $date,
-        bool $updateGroupTime = true
+        bool $updateGroupTime = true,
+        ?int $crmStatusId = null,
+        ?string $crmStatusName = null
     ): void {
         $existing = $this->pdo->prepare("SELECT * FROM refund_orders WHERE `order_id` = ? AND `refund_key` = ? LIMIT 1");
         $existing->execute([$orderId, $refundKey]);
@@ -309,12 +339,14 @@ class RefundRepository
 
         if (!$row) {
             $stmtInsert = $this->pdo->prepare("INSERT INTO refund_orders 
-                (`order_id`, `refund_key`, `status`, `payment_system`, `system_type`, `amount`, `latest_msg`, `created_at`, `updated_at`, `group_updated_at`) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                (`order_id`, `refund_key`, `status`, `crm_status_id`, `crm_status_name`, `payment_system`, `system_type`, `amount`, `latest_msg`, `created_at`, `updated_at`, `group_updated_at`) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             $stmtInsert->execute([
                 $orderId,
                 $refundKey,
                 $status,
+                $crmStatusId,
+                $crmStatusName,
                 $detectedSystem,
                 $detectedType,
                 $detectedAmount,
@@ -347,9 +379,13 @@ class RefundRepository
 
             $finalType = ($detectedType && $detectedType !== 'unknown') ? $detectedType : $row['system_type'];
             $finalAmount = $detectedAmount !== null ? $detectedAmount : $row['amount'];
+            $finalCrmStatusId = $crmStatusId !== null ? $crmStatusId : ($row['crm_status_id'] ?? null);
+            $finalCrmStatusName = ($crmStatusName !== null && $crmStatusName !== '') ? $crmStatusName : ($row['crm_status_name'] ?? null);
 
             $stmtUpdate = $this->pdo->prepare("UPDATE refund_orders SET 
                 `status` = ?, 
+                `crm_status_id` = ?, 
+                `crm_status_name` = ?, 
                 `payment_system` = ?, 
                 `system_type` = ?, 
                 `amount` = ?, 
@@ -358,6 +394,8 @@ class RefundRepository
                 WHERE `id` = ?");
             $stmtUpdate->execute([
                 $finalStatus,
+                $finalCrmStatusId,
+                $finalCrmStatusName,
                 $finalSystem,
                 $finalType,
                 $finalAmount,
@@ -507,7 +545,7 @@ class RefundRepository
 
         if (!empty($orderIds)) {
             $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
-            $logsSql = "SELECT `order_id`, `refund_key`, `status`, `message`, `created_at` 
+            $logsSql = "SELECT `order_id`, `refund_key`, `status`, `crm_status_id`, `crm_status_name`, `message`, `created_at` 
                         FROM refund_logs 
                         WHERE `order_id` IN ({$placeholders}) 
                         ORDER BY `created_at` DESC, `id` DESC";
@@ -524,6 +562,8 @@ class RefundRepository
                 $messagesByOrder[$oid][$rkey][] = [
                     'date' => $logRow['created_at'],
                     'status' => $logRow['status'],
+                    'crm_status_id' => $logRow['crm_status_id'] !== null ? (int)$logRow['crm_status_id'] : null,
+                    'crm_status_name' => $logRow['crm_status_name'] ?: null,
                     'text' => $logRow['message'],
                 ];
             }
@@ -540,6 +580,8 @@ class RefundRepository
                 'refund_key' => $rkey,
                 'date' => $row['updated_at'],
                 'status' => $row['status'],
+                'crm_status_id' => isset($row['crm_status_id']) && $row['crm_status_id'] !== null ? (int)$row['crm_status_id'] : null,
+                'crm_status_name' => !empty($row['crm_status_name']) ? $row['crm_status_name'] : null,
                 'system' => $row['payment_system'] ?: 'Невідомо',
                 'system_type' => $row['system_type'] ?: 'unknown',
                 'amount' => $row['amount'] !== null ? (float)$row['amount'] : null,
@@ -554,6 +596,7 @@ class RefundRepository
             'success' => true,
             'history' => $orders,
             'available_systems' => $availableSystems,
+            'allowed_refund_statuses' => $this->refundStatuses,
             'pagination' => [
                 'current_page' => $page,
                 'per_page' => $perPage,
@@ -718,6 +761,22 @@ class RefundRepository
             }
         }
         return null;
+    }
+
+    /**
+     * Витягує статус замовлення KeyCRM з тексту логу (наприклад, "[Статус CRM: Повернення (#34)]").
+     *
+     * @return array{0: ?int, 1: ?string}
+     */
+    private function extractCrmStatus(string $message): array
+    {
+        if (preg_match('/\[Статус\s+CRM:\s*(.+?)\s*\(#(\d+)\)\]/ui', $message, $m)) {
+            return [(int)$m[2], trim($m[1])];
+        }
+        if (preg_match('/\[Статус\s+CRM:\s*#(\d+)\]/ui', $message, $m)) {
+            return [(int)$m[1], null];
+        }
+        return [null, null];
     }
 }
 

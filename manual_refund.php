@@ -18,6 +18,7 @@ if ($isModal && $orderId) {
 
     ob_start();
     try {
+        $isManualRefund = true;
         require('refund.php');
     } catch (Exception $e) {
         echo "КРИТИЧНА ПОМИЛКА: " . $e->getMessage();
@@ -249,6 +250,7 @@ if ($isModal && $orderId) {
                     } else {
                         ob_start();
                         try {
+                            $isManualRefund = true;
                             require('refund.php');
                         } catch (Exception $e) {
                             echo "КРИТИЧНА ПОМИЛКА: " . $e->getMessage();
