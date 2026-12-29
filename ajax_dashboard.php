@@ -106,6 +106,110 @@ if ($action === 'get_refund_history') {
     exit;
 }
 
+if ($action === 'get_current_crm_statuses') {
+    require_once __DIR__ . '/vendor/autoload.php';
+    require_once __DIR__ . '/config.php';
+
+    $rawIds = trim((string)($_GET['order_ids'] ?? $_POST['order_ids'] ?? ''));
+    $force = !empty($_GET['force']);
+
+    $ids = array_values(array_unique(array_filter(
+        array_map('trim', explode(',', $rawIds)),
+        static fn($v) => preg_match('/^\d+$/', $v) === 1
+    )));
+    $ids = array_slice($ids, 0, 100);
+
+    if (empty($ids)) {
+        echo json_encode(['success' => true, 'statuses' => []], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $cacheFile = __DIR__ . '/logs/keycrm_current_status_cache.json';
+    $cache = [];
+    if (file_exists($cacheFile)) {
+        $decoded = json_decode((string)@file_get_contents($cacheFile), true);
+        if (is_array($decoded)) {
+            $cache = $decoded;
+        }
+    }
+
+    $now = time();
+    $ttl = 60; // 60 секунд кешу, щоб не спамити KeyCRM API при перемиканні сторінок
+    $resultStatuses = [];
+    $toFetch = [];
+
+    foreach ($ids as $id) {
+        if (!$force && isset($cache[$id]['ts']) && ($now - (int)$cache[$id]['ts']) < $ttl) {
+            $resultStatuses[$id] = [
+                'id' => $cache[$id]['id'] ?? null,
+                'name' => $cache[$id]['name'] ?? null,
+            ];
+        } else {
+            $toFetch[] = $id;
+        }
+    }
+
+    if (!empty($toFetch)) {
+        $client = new \GuzzleHttp\Client([
+            'base_uri' => rtrim(KEYCRM_API_URL, '/') . '/',
+            'timeout' => 10,
+            'headers' => [
+                'Authorization' => 'Bearer ' . KEYCRM_API_TOKEN,
+                'Accept' => 'application/json',
+            ],
+        ]);
+
+        $requests = static function () use ($toFetch) {
+            foreach ($toFetch as $id) {
+                yield $id => new \GuzzleHttp\Psr7\Request('GET', 'order/' . $id . '?include=status');
+            }
+        };
+
+        $pool = new \GuzzleHttp\Pool($client, $requests(), [
+            'concurrency' => 5,
+            'fulfilled' => static function ($response, $id) use (&$resultStatuses, &$cache, $now) {
+                $data = json_decode((string)$response->getBody()->getContents(), true);
+                $stId = isset($data['status_id']) ? (int)$data['status_id'] : (isset($data['status']['id']) ? (int)$data['status']['id'] : null);
+                $stName = !empty($data['status']['name']) ? (string)$data['status']['name'] : null;
+                $resultStatuses[(string)$id] = [
+                    'id' => $stId,
+                    'name' => $stName,
+                ];
+                $cache[(string)$id] = [
+                    'id' => $stId,
+                    'name' => $stName,
+                    'ts' => $now,
+                ];
+            },
+            'rejected' => static function ($reason, $id) use (&$resultStatuses) {
+                $resultStatuses[(string)$id] = [
+                    'id' => null,
+                    'name' => null,
+                    'error' => true,
+                ];
+            },
+        ]);
+
+        $pool->promise()->wait();
+
+        // Очищаємо записи старше 1 години
+        foreach ($cache as $cid => $cval) {
+            if (!isset($cval['ts']) || ($now - (int)$cval['ts']) > 3600) {
+                unset($cache[$cid]);
+            }
+        }
+        $logsDir = dirname($cacheFile);
+        if (!is_dir($logsDir)) {
+            @mkdir($logsDir, 0777, true);
+        }
+        @file_put_contents($cacheFile, json_encode($cache, JSON_UNESCAPED_UNICODE));
+        @chmod($cacheFile, 0666);
+    }
+
+    echo json_encode(['success' => true, 'statuses' => $resultStatuses], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($action === 'sync_refund_history') {
     require_once __DIR__ . '/class/RefundRepository.php';
     $repo = new RefundRepository();

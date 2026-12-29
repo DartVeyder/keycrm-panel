@@ -858,20 +858,43 @@
                             .replace(/>/g, '&gt;')
                             .replace(/"/g, '&quot;');
 
-                        const buildCrmStatusBadge = (item) => {
-                            const cid = item.crm_status_id !== null && item.crm_status_id !== undefined ? Number(item.crm_status_id) : null;
-                            const cname = (item.crm_status_name || '').trim();
-                            if (cid === null && !cname) {
+                        const renderStatusPill = (cid, cname, prefix = '') => {
+                            const hasId = cid !== null && cid !== undefined && cid !== '';
+                            const numId = hasId ? Number(cid) : null;
+                            const cleanName = (cname || '').trim();
+                            if (numId === null && !cleanName) {
                                 return '<span class="text-muted small">—</span>';
                             }
-                            const label = cname
-                                ? `${escapeHtml(cname)}${cid !== null ? ` <span class="text-muted">(#${cid})</span>` : ''}`
-                                : `#${cid}`;
-                            const isUnexpected = cid !== null && allowedRefundStatuses.length > 0 && !allowedRefundStatuses.includes(cid);
+                            const label = cleanName
+                                ? `${escapeHtml(cleanName)}${numId !== null ? ` <span class="text-muted">(#${numId})</span>` : ''}`
+                                : `#${numId}`;
+                            const isUnexpected = numId !== null && allowedRefundStatuses.length > 0 && !allowedRefundStatuses.includes(numId);
+                            const prefixHtml = prefix ? `<span class="text-muted me-1">${prefix}</span>` : '';
                             if (isUnexpected) {
-                                return `<span class="badge bg-warning bg-opacity-25 text-dark border border-warning text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;" title="Статус не входить до списку дозволених для автоповернення"><i class="fas fa-exclamation-triangle text-warning me-1"></i>${label}</span>`;
+                                return `<span class="badge bg-warning bg-opacity-25 text-dark border border-warning text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;" title="Статус не входить до списку дозволених для автоповернення"><i class="fas fa-exclamation-triangle text-warning me-1"></i>${prefixHtml}${label}</span>`;
                             }
-                            return `<span class="badge bg-light text-dark border text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;">${label}</span>`;
+                            return `<span class="badge bg-light text-dark border text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;">${prefixHtml}${label}</span>`;
+                        };
+
+                        const buildCrmStatusBadge = (item) => {
+                            const isNumericOrder = /^\d+$/.test(String(item.order_id || ''));
+                            const cid = item.crm_status_id !== null && item.crm_status_id !== undefined ? Number(item.crm_status_id) : null;
+                            const cname = (item.crm_status_name || '').trim();
+
+                            const recordedHtml = (cid !== null || cname)
+                                ? `<div class="mt-1" data-recorded-status="1" data-recorded-id="${cid ?? ''}" data-recorded-name="${escapeHtml(cname)}"><small class="text-muted" style="font-size: 0.68rem;">На момент повернення: ${escapeHtml(cname || ('#' + cid))}${cname && cid !== null ? ` (#${cid})` : ''}</small></div>`
+                                : '';
+
+                            if (!isNumericOrder) {
+                                return (cid !== null || cname) ? renderStatusPill(cid, cname) : '<span class="text-muted small">—</span>';
+                            }
+
+                            return `
+                                <div class="crm-current-status-cell" data-crm-current-status="${escapeHtml(String(item.order_id))}" data-recorded-id="${cid ?? ''}" data-recorded-name="${escapeHtml(cname)}">
+                                    <span class="text-muted small"><span class="spinner-border spinner-border-sm me-1" style="width: 0.7rem; height: 0.7rem;"></span>Завантаження...</span>
+                                </div>
+                                ${recordedHtml}
+                            `;
                         };
                         // Групуємо записи за order_id (зберігаючи порядок появи)
                         const orderGroups = [];
@@ -1046,6 +1069,15 @@
                                 `;
                             });
                         });
+                        // Асинхронно підвантажуємо поточний статус замовлень прямо з KeyCRM
+                        const numericIds = [...new Set(
+                            data.history
+                                .map(it => String(it.order_id || ''))
+                                .filter(id => /^\d+$/.test(id))
+                        )];
+                        if (numericIds.length > 0) {
+                            loadCurrentCrmStatuses(numericIds, allowedRefundStatuses);
+                        }
                     }
                     renderRefundPagination(data.pagination);
                 } else {
@@ -1054,6 +1086,64 @@
             } catch (err) {
                 tbody.innerHTML = '<tr><td colspan="9" class="text-center py-3 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Помилка завантаження даних</td></tr>';
                 showToast('Помилка завантаження історії повернень', 'danger');
+            }
+        }
+
+        async function loadCurrentCrmStatuses(orderIds, allowedRefundStatuses = []) {
+            if (!Array.isArray(orderIds) || orderIds.length === 0) return;
+
+            const escapeHtmlLocal = (str) => String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+
+            try {
+                const params = new URLSearchParams({
+                    action: 'get_current_crm_statuses',
+                    order_ids: orderIds.join(',')
+                });
+                const res = await fetch(`${API_URL}?${params.toString()}`);
+                const data = await res.json();
+                if (!data.success || !data.statuses) return;
+
+                orderIds.forEach(oid => {
+                    const st = data.statuses[String(oid)];
+                    const cells = document.querySelectorAll(`[data-crm-current-status="${CSS.escape(String(oid))}"]`);
+                    cells.forEach(cell => {
+                        const recId = cell.getAttribute('data-recorded-id') || '';
+                        const recEl = cell.parentElement?.querySelector('[data-recorded-status="1"]');
+
+                        if (!st || (st.id === null && !st.name)) {
+                            cell.innerHTML = '<span class="text-muted small">—</span>';
+                            return;
+                        }
+
+                        const numId = st.id !== null && st.id !== undefined ? Number(st.id) : null;
+                        const cleanName = (st.name || '').trim();
+                        const label = cleanName
+                            ? `${escapeHtmlLocal(cleanName)}${numId !== null ? ` <span class="text-muted">(#${numId})</span>` : ''}`
+                            : `#${numId}`;
+                        const isUnexpected = numId !== null && allowedRefundStatuses.length > 0 && !allowedRefundStatuses.includes(numId);
+
+                        if (isUnexpected) {
+                            cell.innerHTML = `<span class="badge bg-warning bg-opacity-25 text-dark border border-warning text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;" title="Поточний статус у KeyCRM не входить до списку дозволених для автоповернення"><i class="fas fa-exclamation-triangle text-warning me-1"></i>${label}</span>`;
+                        } else {
+                            cell.innerHTML = `<span class="badge bg-light text-dark border text-wrap text-start" style="font-size: 0.74rem; line-height: 1.25;" title="Поточний статус у KeyCRM">${label}</span>`;
+                        }
+
+                        // Якщо збережений статус на момент повернення збігається з поточним — не дублюємо його
+                        if (recEl && recId !== '' && numId !== null && Number(recId) === numId) {
+                            recEl.remove();
+                        }
+                    });
+                });
+            } catch (err) {
+                orderIds.forEach(oid => {
+                    document.querySelectorAll(`[data-crm-current-status="${CSS.escape(String(oid))}"]`).forEach(cell => {
+                        cell.innerHTML = '<span class="text-muted small" title="Не вдалося отримати статус з KeyCRM">—</span>';
+                    });
+                });
             }
         }
 
